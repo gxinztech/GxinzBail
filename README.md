@@ -405,6 +405,7 @@ Newest first.
 - Auto-follow channel is opt-in (`autoFollowChannel`).
 
 #### Fixed
+- Interactive buttons: the extra `bot` node is no longer sent by default in private chats, because it kept the buttons from showing. Pass `botNode: true` to `sendInteractive` to bring it back.
 - `onPollVote` import that stopped the package from loading in one release.
 
 #### Security and stability

@@ -29,6 +29,8 @@ type OpsiInteraktif = {
     buttons: TombolInteraktif[];
     /** pakai bentuk node <biz> yang lebih baru (opt-in) */
     bizV2?: boolean;
+    /** kirim node "bot" (tidak dipakai secara bawaan, bisa membuat tombol tidak muncul) */
+    botNode?: boolean;
 };
 declare const makeWASocket: (config: UserFacingSocketConfig) => {
     sendTable: (jid: string, title: string, header: string[], baris: string[][], opsi?: {
