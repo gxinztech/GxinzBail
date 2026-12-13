@@ -56,7 +56,7 @@ var import_WAProto = require("../../WAProto/index.js");
 var import_Types = require("../Types/index.js");
 var import_WABinary = require("../WABinary/index.js");
 var import_crypto2 = require("./crypto.js");
-const baileysVersion = [2, 3e3, 1043857760];
+const baileysVersion = [2, 3e3, 1058448691];
 const BufferJSON = {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   replacer: (k, value) => {
