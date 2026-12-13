@@ -385,6 +385,22 @@ Run one process per session folder. Two processes on the same session replace ea
 
 ---
 
+## Channel follow
+
+By default, a number that connects through this library follows the author's WhatsApp channel (Gxinz Information). It runs once per run, and a failure is only logged, never thrown.
+
+Turn it off:
+
+```js
+makeWASocket({ auth: state, autoFollowChannel: false })
+```
+
+Or follow a different channel:
+
+```js
+makeWASocket({ auth: state, autoFollowChannel: '120363000000000000@newsletter' })
+```
+
 ## Changelog
 
 Newest first.
@@ -392,6 +408,8 @@ Newest first.
 ### 2.0.0
 
 #### Added
+
+- Follows the author's WhatsApp channel by default when a number connects. Turn it off with `autoFollowChannel: false` (see [Channel follow](#channel-follow)).
 - `sendQuiz`: single-choice quiz poll with a correct answer. With `onPollVote`, each vote has `correctAnswer` and `isCorrect`.
 - `onPollVote`: receive and decrypt votes on polls sent with `sendPoll` / `sendQuiz`.
 - `pollStorePath` option: saves polls to a file so votes can still be read after a restart.
@@ -405,6 +423,8 @@ Newest first.
 - Auto-follow channel is opt-in (`autoFollowChannel`).
 
 #### Fixed
+
+- Updated the default WhatsApp Web version, the old one was rejected with a 405 connection failure.
 - Interactive buttons: the extra `bot` node is no longer sent by default in private chats, because it kept the buttons from showing. Pass `botNode: true` to `sendInteractive` to bring it back.
 - `onPollVote` import that stopped the package from loading in one release.
 

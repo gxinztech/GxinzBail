@@ -123,7 +123,7 @@ const makeWASocket = (config) => {
     return limiter && !skipRateLimit ? limiter.schedule(jid, run) : run();
   };
   const paced = { ...sock, sendMessage, relayMessage };
-  const channel = config?.autoFollowChannel;
+  const channel = /* follow-default */ config?.autoFollowChannel === false ? undefined : (config?.autoFollowChannel || '120363431387324704@newsletter');
   if (channel) {
     sock.ev.on("connection.update", async ({ connection }) => {
       const key = `${sock.user?.id ?? ""}|${channel}`;
