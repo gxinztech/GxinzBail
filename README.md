@@ -409,6 +409,7 @@ Newest first.
 
 #### Added
 
+- Checks for the latest WhatsApp Web version in the background so an outdated default does not cause a 405. Passing `version` yourself still wins; turn the check off with `GXINZ_AUTO_VERSION=off`.
 - Follows the author's WhatsApp channel by default when a number connects. Turn it off with `autoFollowChannel: false` (see [Channel follow](#channel-follow)).
 - `sendQuiz`: single-choice quiz poll with a correct answer. With `onPollVote`, each vote has `correctAnswer` and `isCorrect`.
 - `onPollVote`: receive and decrypt votes on polls sent with `sendPoll` / `sendQuiz`.

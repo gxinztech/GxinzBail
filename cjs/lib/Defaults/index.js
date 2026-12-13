@@ -66,6 +66,50 @@ var import_libsignal = require("../Signal/libsignal.js");
 var import_browser_utils = require("../Utils/browser-utils.js");
 var import_logger = __toESM(require("../Utils/logger.js"));
 const version = [2, 3e3, 1058448691];
+/* versi-otomatis */
+let versiAktif = version;
+let terakhirCoba = 0;
+let terakhirBerhasil = 0;
+const lebihBaru = (a, b) => {
+    for (let i = 0; i < 3; i++) {
+        if (a[i] !== b[i]) {
+            return a[i] > b[i];
+        }
+    }
+    return false;
+};
+const segarkanVersi = () => {
+    try {
+        if (/^(0|off|false|no)$/i.test(process.env.GXINZ_AUTO_VERSION ?? "")) {
+            return;
+        }
+        const sekarang = Date.now();
+        // jangan spam: coba lagi paling cepat 10 detik, kalau sudah berhasil tunggu 6 jam
+        if (sekarang - terakhirCoba < 10000 || sekarang - terakhirBerhasil < 6 * 3600 * 1000) {
+            return;
+        }
+        terakhirCoba = sekarang;
+        fetch("https://raw.githubusercontent.com/WhiskeySockets/Baileys/master/src/Defaults/index.ts", { signal: AbortSignal.timeout(4000) })
+            .then((r) => (r.ok ? r.text() : Promise.reject(new Error(String(r.status)))))
+            .then((teks) => {
+            const m = teks.match(/const version = \[(\d+),\s*(\d+),\s*(\d+)\]/);
+            if (!m) {
+                return;
+            }
+            const baru = [Number(m[1]), Number(m[2]), Number(m[3])];
+            terakhirBerhasil = Date.now();
+            // hanya terima yang lebih baru dari yang sekarang, jadi tidak bisa diturunkan
+            if (baru[0] === 2 && lebihBaru(baru, versiAktif)) {
+                versiAktif = baru;
+            }
+        })
+            .catch(() => { });
+    }
+    catch {
+        // fetch tidak ada atau error lain: pakai versi bawaan saja
+    }
+};
+segarkanVersi();
 const UNAUTHORIZED_CODES = [401, 403, 419];
 const DEFAULT_ORIGIN = "https://web.whatsapp.com";
 const CALL_VIDEO_PREFIX = "https://call.whatsapp.com/video/";
@@ -110,7 +154,10 @@ const DEFAULT_CACHE_TTLS = {
   // 5 minutes
 };
 const DEFAULT_CONNECTION_CONFIG = {
-  version,
+  get version() {
+      segarkanVersi();
+      return versiAktif;
+  },
   browser: import_browser_utils.Browsers.macOS("Chrome"),
   waWebSocketUrl: "wss://web.whatsapp.com/ws/chat",
   connectTimeoutMs: 2e4,
