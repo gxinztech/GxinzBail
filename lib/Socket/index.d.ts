@@ -183,6 +183,34 @@ declare const makeWASocket: (config: UserFacingSocketConfig) => {
         answer: string | number;
         quoted?: any;
     }) => Promise<any>;
+    /** Kirim halaman HTML yang tampil langsung di chat (mini game dll). Jalan di sisi penerima, tanpa jalur balik ke bot */
+    sendHtml: (jid: string, html: string, opsi?: {
+        title?: string;
+        responseId?: string;
+        botJid?: string;
+    }) => Promise<string | undefined>;
+    /** Kirim musik: audio yang bisa diputar + kartu cover/judul/artis. audio dan cover = Buffer, path, atau URL */
+    sendMusic: (jid: string, opsi: {
+        audio: Buffer | string;
+        cover?: Buffer | string;
+        title?: string;
+        artist?: string;
+        duration?: string;
+        audioMime?: string;
+        quoted?: any;
+        besar?: boolean;
+        /** 'html' (bawaan): kartu HTML + audio. 'gambar': cover gambar + audio. 'polos': audio saja */
+        tampilan?: 'html' | 'gambar' | 'polos';
+        /** Warna utama kartu HTML, contoh '#ff5599' */
+        warna?: string;
+        /** Buat kartu HTML sendiri. esc = fungsi untuk mengamankan teks sebelum masuk HTML */
+        kartu?: (data: {
+            title: string;
+            artist: string;
+            duration: string;
+            cover?: Buffer;
+        }, esc: (t: unknown) => string) => string | Promise<string>;
+    }) => Promise<any>;
     cekIDSaluran: (link: string) => Promise<import("../Types/index.js").NewsletterMetadata | null>;
     sendAlbum: (jid: string, items: AlbumItem[], options?: any) => Promise<(import("../Types/index.js").WAMessage | undefined)[]>;
     sendInteractive: (jid: string, opsi: OpsiInteraktif, options?: any) => Promise<any>;

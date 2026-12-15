@@ -1,4 +1,6 @@
 "use strict";
+var __zlibMus = require("node:zlib");
+var __fsMus = require("node:fs");
 var __defProp = Object.defineProperty;
 var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
 var __getOwnPropNames = Object.getOwnPropertyNames;
@@ -661,6 +663,168 @@ const makeWASocket = (config) => {
       }
       return msg;
   };
+  // Kirim halaman HTML yang tampil langsung di chat (bentuk pesan rich response yang diteruskan).
+  // Halaman jalan sendiri di WhatsApp penerima, tidak ada jalur balik ke bot. Butuh WhatsApp yang mendukung.
+  const sendHtml = async (jid, html, opsi = {}) => {
+      if (typeof html !== 'string' || !html.trim()) {
+          throw new Error('HTML tidak boleh kosong');
+      }
+      if (html.length > 600000) {
+          throw new Error('HTML terlalu besar (maksimal sekitar 600 KB)');
+      }
+      const { title = '', responseId, botJid = '867051314767696@bot' } = opsi;
+      const data = Buffer.from(JSON.stringify({
+          response_id: responseId ?? ('gxinz-html-' + Date.now().toString(36)),
+          sections: [{
+                  view_model: {
+                      primitive: { __typename: 'GenAIaeacdsnwHtmlPrimitive', payload: html, trusted_sources: [] },
+                      __typename: 'GenAISingleLayoutViewModel'
+                  }
+              }]
+      })).toString('base64');
+      return relayMessage(jid, {
+          messageContextInfo: { deviceListMetadata: {}, deviceListMetadataVersion: 2, botMetadata: {} },
+          botForwardedMessage: {
+              message: {
+                  richResponseMessage: {
+                      messageType: 1,
+                      submessages: [{ messageType: 2, messageText: title }],
+                      unifiedResponse: { data },
+                      contextInfo: {
+                          forwardingScore: 1,
+                          isForwarded: true,
+                          forwardedAiBotMessageInfo: { botJid },
+                          forwardOrigin: 4
+                      }
+                  }
+              }
+          }
+      }, {});
+  };
+  // Cover otomatis: PNG 240x240, warna dari judul, ikon not musik digambar dari bentuk dasar (tanpa library gambar).
+  const coverBawaan = (judul) => {
+      const N = 240;
+      let h = 0;
+      for (const c of String(judul)) {
+          h = (h * 31 + c.codePointAt(0)) >>> 0;
+      }
+      const warna = (g) => [60 + ((h >> g) & 127), 40 + ((h >> (g + 3)) & 111), 90 + ((h >> (g + 5)) & 120)];
+      const a = warna(0), b = warna(9);
+      const raw = Buffer.alloc((N * 3 + 1) * N);
+      const kepala = (x, y, cx, cy) => ((x - cx) * 0.95) ** 2 + ((y - cy) * 1.35) ** 2 < 26 * 26;
+      const putih = (x, y) => kepala(x, y, 88, 176) || kepala(x, y, 156, 160)
+          || (x >= 107 && x <= 116 && y >= 66 && y <= 176)
+          || (x >= 175 && x <= 184 && y >= 50 && y <= 160)
+          || (x >= 107 && x <= 184 && y >= 66 - (x - 107) * 16 / 77 - 2 && y <= 66 - (x - 107) * 16 / 77 + 14);
+      for (let y = 0; y < N; y++) {
+          const baris = y * (N * 3 + 1);
+          raw[baris] = 0;
+          for (let x = 0; x < N; x++) {
+              const t = (x + y) / (2 * N);
+              const p = putih(x, y);
+              for (let k = 0; k < 3; k++) {
+                  raw[baris + 1 + x * 3 + k] = p ? 245 : Math.round(a[k] + (b[k] - a[k]) * t);
+              }
+          }
+      }
+      const tabel = [];
+      for (let n = 0; n < 256; n++) {
+          let c = n;
+          for (let k = 0; k < 8; k++) {
+              c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+          }
+          tabel[n] = c >>> 0;
+      }
+      const crc = (buf) => {
+          let c = 0xffffffff;
+          for (const x of buf) {
+              c = tabel[(c ^ x) & 255] ^ (c >>> 8);
+          }
+          return (c ^ 0xffffffff) >>> 0;
+      };
+      const potong = (tipe, data) => {
+          const panjang = Buffer.alloc(4);
+          panjang.writeUInt32BE(data.length);
+          const isi = Buffer.concat([Buffer.from(tipe), data]);
+          const sum = Buffer.alloc(4);
+          sum.writeUInt32BE(crc(isi));
+          return Buffer.concat([panjang, isi, sum]);
+      };
+      const kepalaPng = Buffer.alloc(13);
+      kepalaPng.writeUInt32BE(N, 0);
+      kepalaPng.writeUInt32BE(N, 4);
+      kepalaPng[8] = 8;
+      kepalaPng[9] = 2;
+      return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), potong('IHDR', kepalaPng), potong('IDAT', __zlibMus.deflateSync(raw)), potong('IEND', Buffer.alloc(0))]);
+  };
+  // escape teks sebelum masuk HTML, dipakai kartu bawaan dan diberikan ke kartu buatan sendiri
+  const escMusik = (t) => String(t ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  // Kartu musik HTML: cover (kalau ada), nama artis, nama lagu, durasi. Teks dari pengguna di-escape.
+  const kartuMusikHtml = ({ title, artist, duration, cover, warna }) => {
+      const warnaOk = /^#[0-9a-f]{3,8}$/i.test(warna ?? '') ? warna : '#4ade80';
+      const esc = escMusik;
+      const mime = cover && cover[0] === 0x89 && cover[1] === 0x50 ? 'image/png' : 'image/jpeg';
+      const gambar = cover ? '<img class="cv" alt="" src="data:' + mime + ';base64,' + cover.toString('base64') + '">' : '';
+      const baris = (k, v) => '<div class="r"><span>' + k + '</span><b>' + esc(v || '-') + '</b></div>';
+      return '<!DOCTYPE html><html><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no"><title>Musik</title><style>' + '*{box-sizing:border-box}html,body{margin:0;background:#0f172a;color:#e5eefc;font-family:system-ui,Arial,sans-serif}.k{max-width:380px;margin:auto;padding:14px}.cv{display:block;width:100%;aspect-ratio:1/1;object-fit:cover;border-radius:16px;margin-bottom:12px}.eq{display:flex;gap:4px;align-items:flex-end;height:22px;margin:0 0 10px}.eq i{width:5px;background:' + warnaOk + ';border-radius:2px;animation:b 1s ease-in-out infinite}.eq i:nth-child(2){animation-delay:.15s}.eq i:nth-child(3){animation-delay:.3s}.eq i:nth-child(4){animation-delay:.45s}.eq i:nth-child(5){animation-delay:.6s}@keyframes b{0%,100%{height:6px}50%{height:22px}}.r{display:flex;justify-content:space-between;gap:12px;padding:11px 14px;margin-bottom:8px;border-radius:12px;background:#16233d;font-size:14px}.r span{color:#8aa0c0}.r b{text-align:right;word-break:break-word}' + '</style></head><body><div class="k">' + gambar + '<div class="eq"><i></i><i></i><i></i><i></i><i></i></div>' + baris('Nama artis', artist) + baris('Nama lagu', title) + baris('Durasi', duration) + '</div></body></html>';
+  };
+  // Kirim musik: audio yang bisa diputar, dengan kartu cover + judul + artis di atasnya. Tampil di semua WhatsApp.
+  // audio / cover: Buffer, path file, atau URL http(s). Cover sebaiknya jpg kecil (maksimal 500 KB).
+  const sendMusic = async (jid, opsi = {}) => {
+      const { audio, cover, title = 'Musik', artist = '', duration = '', audioMime, quoted, besar = true, tampilan = 'html', kartu, warna } = opsi;
+      if (!audio) {
+          throw new Error('audio wajib diisi (Buffer, path file, atau URL)');
+      }
+      let thumbnail;
+      if (cover) {
+          if (Buffer.isBuffer(cover)) {
+              thumbnail = cover;
+          }
+          else if (typeof cover === 'string' && /^https?:\/\//i.test(cover)) {
+              const r = await fetch(cover, { signal: AbortSignal.timeout(15000) });
+              if (!r.ok) {
+                  throw new Error('Gagal ambil cover: HTTP ' + r.status);
+              }
+              thumbnail = Buffer.from(await r.arrayBuffer());
+          }
+          else {
+              thumbnail = await __fsMus.promises.readFile(cover);
+          }
+          if (thumbnail.length > 500 * 1024) {
+              throw new Error('Cover terlalu besar, pakai jpg kecil (maksimal 500 KB)');
+          }
+      }
+      if (!thumbnail && tampilan === 'gambar') {
+          thumbnail = coverBawaan(title);
+      }
+      const nama = typeof audio === 'string' ? audio.toLowerCase() : '';
+      const mimetype = audioMime ?? (/\.(m4a|mp4|aac)(\?|$)/.test(nama) ? 'audio/mp4' : /\.(ogg|opus)(\?|$)/.test(nama) ? 'audio/ogg; codecs=opus' : 'audio/mpeg');
+      const audioMsg = {
+          audio: Buffer.isBuffer(audio) ? audio : { url: audio },
+          mimetype,
+          ptt: false
+      };
+      if (tampilan === 'polos') {
+          return sendMessage(jid, audioMsg, quoted ? { quoted } : undefined);
+      }
+      const info = ['🎵 ' + title, artist && ('👤 ' + artist), duration && ('⏱️ ' + duration)].filter(Boolean).join('\n');
+      if (tampilan === 'gambar') {
+          // cover dikirim sebagai gambar dulu, lalu audio membalasnya
+          const kartu = thumbnail ? await sendMessage(jid, { image: thumbnail, caption: info }, quoted ? { quoted } : undefined) : undefined;
+          return sendMessage(jid, audioMsg, kartu ? { quoted: kartu } : quoted ? { quoted } : undefined);
+      }
+      if (thumbnail && thumbnail.length > 300 * 1024) {
+          throw new Error('Cover terlalu besar untuk kartu HTML (maksimal 300 KB), kecilkan atau pakai tampilan: "gambar"');
+      }
+      // kartu HTML dulu (teks di bawah ini jadi cadangan di WhatsApp yang belum mendukung HTML), lalu audionya
+      const data = { title, artist, duration, cover: thumbnail };
+      const html = typeof kartu === 'function' ? await kartu(data, escMusik) : kartuMusikHtml({ ...data, warna });
+      if (typeof html !== 'string' || !html.trim()) {
+          throw new Error('kartu harus mengembalikan teks HTML');
+      }
+      await sendHtml(jid, html, { title: info.replace(/\n/g, ' · ') });
+      return sendMessage(jid, audioMsg, quoted ? { quoted } : undefined);
+  };
   return {
     ...sock,
     sendMessage,
@@ -669,6 +833,8 @@ const makeWASocket = (config) => {
     sendAlbum,
     sendInteractive,
     sendPoll,
+    sendMusic,
+    sendHtml,
     sendQuiz,
     onPollVote,
     sendContact,

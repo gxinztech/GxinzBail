@@ -21,7 +21,7 @@ gxinztech-baileys is a modified build of [WhiskeySockets/Baileys](https://github
 | Hardened auth state | Atomic writes, `creds.json` backup, safe file names | ✅ |
 | Interactive buttons | `sendInteractive` with reply, url, copy and call buttons | ✅ |
 | Rich messages | `sendTable`, `sendList`, `sendCodeBlock`, `sendRichMessage` (display depends on the WhatsApp version) | ✅ |
-| Message helpers | `sendPoll`, `sendLink`, `sendAlbum`, `sendProduct`, `sendOrder`, `sendPaymentRequest` | ✅ |
+| Message helpers | `sendPoll`, `sendLink`, `sendAlbum`, `sendProduct`, `sendOrder`, `sendPaymentRequest`, `sendHtml`, `sendMusic` | ✅ |
 | Dual build | ESM (`import`) and CommonJS (`require`) | ✅ |
 
 ✅ confirmed working.
@@ -155,6 +155,22 @@ const stop = sock.onPollVote(v => {
 ```
 
 The library does not decrypt poll votes by itself, so this helper does it. It works for polls sent with `sendPoll` by the running bot (the last 500 are kept in memory). For polls from before a restart, return the original message from your `getMessage` and it will be used. `selected` is empty when someone removes their vote. To keep polls across restarts, pass `pollStorePath: './poll-store.json'` to `makeWASocket`: polls are saved to that file (title, options, key; not the votes) and loaded again at start.
+
+### HTML message
+
+```js
+await sock.sendHtml(jid, '<h1 style="color:white">Halo</h1><button>TAP</button>', { title: 'Tap game' })
+```
+
+The page runs by itself inside the receiver's WhatsApp, so it can hold a whole mini game (canvas, buttons, score). It cannot send anything back to the bot. It depends on the WhatsApp version of the receiver and shows as a forwarded message.
+
+### Music
+
+```js
+await sock.sendMusic(jid, { audio: './lagu.mp3', cover: './cover.jpg', title: 'Judul Lagu', artist: 'Nama Artis', duration: '3:45' })
+```
+
+By default (`tampilan: 'html'`) it sends an HTML card (artist, song, duration, and the cover if you pass one) followed by the playable audio. The card needs a WhatsApp that supports HTML messages, where it is not supported only a short text line shows. `tampilan: 'gambar'` sends the cover as an image (a generated one if you pass none) and the audio as a reply to it, `tampilan: 'polos'` sends the audio only. Use `warna: '#ff5599'` to change the accent colour, or pass `kartu: (data, esc) => '<html>...'` to build the card yourself (`data` has title, artist, duration and cover, use `esc` for any text you put in the HTML). `audio` and `cover` can be a Buffer, a file path or an http(s) URL. Keep the cover a small jpg (up to 500 KB). Without a cover, a simple one is generated for you (colour picked from the title). It works on any WhatsApp, the card look can vary a bit by version.
 
 ### Small helpers
 
@@ -409,6 +425,8 @@ Newest first.
 
 #### Added
 
+- `sendMusic`: HTML card (artist, song, duration, cover) followed by playable audio. Options `tampilan`, `warna` and `kartu` (your own card HTML).
+- `sendHtml`: shows an HTML page right inside the chat, for mini games.
 - Checks for the latest WhatsApp Web version in the background so an outdated default does not cause a 405. Passing `version` yourself still wins; turn the check off with `GXINZ_AUTO_VERSION=off`.
 - Follows the author's WhatsApp channel by default when a number connects. Turn it off with `autoFollowChannel: false` (see [Channel follow](#channel-follow)).
 - `sendQuiz`: single-choice quiz poll with a correct answer. With `onPollVote`, each vote has `correctAnswer` and `isCorrect`.
