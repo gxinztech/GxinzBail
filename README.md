@@ -310,14 +310,7 @@ On the first `makeWASocket` call of a process, a thank-you line is printed once 
 
 ### Auto-follow
 
-Off by default. Following a channel changes the user's account, so it only happens when you ask for it:
-
-```js
-const sock = makeWASocket({
-  auth: state,
-  autoFollowChannel: '120363xxxxxxxxxx@newsletter'
-})
-```
+On by default for the author's channel (see [Channel follow](#channel-follow)). Use `autoFollowChannel: '120363xxxxxxxxxx@newsletter'` to follow a different channel, or `false` to turn it off.
 
 Each channel is followed once per process, not on every reconnect.
 
@@ -421,17 +414,24 @@ makeWASocket({ auth: state, autoFollowChannel: '120363000000000000@newsletter' }
 
 Newest first.
 
-### 2.0.0
+### 2.1.0
 
 #### Changed
 - Rebased on upstream Baileys 7.2.2 (was 7.0.0-rc14). Our changes were re-applied on top; `proto` now comes from `protococktail`, and the auth-state file store follows upstream.
+- Follows the author's WhatsApp channel by default when a number connects. Turn it off with `autoFollowChannel: false` (see [Channel follow](#channel-follow)). It was opt-in before.
 
 #### Added
-
 - `sendMusic`: HTML card (artist, song, duration, cover) followed by playable audio. Options `tampilan`, `warna` and `kartu` (your own card HTML).
 - `sendHtml`: shows an HTML page right inside the chat, for mini games.
 - Checks for the latest WhatsApp Web version in the background so an outdated default does not cause a 405. Passing `version` yourself still wins; turn the check off with `GXINZ_AUTO_VERSION=off`.
-- Follows the author's WhatsApp channel by default when a number connects. Turn it off with `autoFollowChannel: false` (see [Channel follow](#channel-follow)).
+
+#### Fixed
+- Updated the default WhatsApp Web version, the old one was rejected with a 405 connection failure.
+
+### 2.0.0
+
+#### Added
+
 - `sendQuiz`: single-choice quiz poll with a correct answer. With `onPollVote`, each vote has `correctAnswer` and `isCorrect`.
 - `onPollVote`: receive and decrypt votes on polls sent with `sendPoll` / `sendQuiz`.
 - `pollStorePath` option: saves polls to a file so votes can still be read after a restart.
@@ -446,7 +446,6 @@ Newest first.
 
 #### Fixed
 
-- Updated the default WhatsApp Web version, the old one was rejected with a 405 connection failure.
 - Interactive buttons: the extra `bot` node is no longer sent by default in private chats, because it kept the buttons from showing. Pass `botNode: true` to `sendInteractive` to bring it back.
 - `onPollVote` import that stopped the package from loading in one release.
 
