@@ -1,9 +1,6 @@
-"use strict";
-var __create = Object.create;
 var __defProp = Object.defineProperty;
 var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
 var __getOwnPropNames = Object.getOwnPropertyNames;
-var __getProtoOf = Object.getPrototypeOf;
 var __hasOwnProp = Object.prototype.hasOwnProperty;
 var __export = (target, all) => {
   for (var name in all)
@@ -17,14 +14,6 @@ var __copyProps = (to, from, except, desc) => {
   }
   return to;
 };
-var __toESM = (mod, isNodeMode, target) => (target = mod != null ? __create(__getProtoOf(mod)) : {}, __copyProps(
-  // If the importer is in node compatibility mode or this is not an ESM
-  // file that has been converted to a CommonJS file using a Babel-
-  // compatible transform (i.e. "__esModule" has not been set), then set
-  // "default" to the CommonJS "module.exports" for node compatibility.
-  isNodeMode || !mod || !mod.__esModule ? __defProp(target, "default", { value: mod, enumerable: true }) : target,
-  mod
-));
 var __toCommonJS = (mod) => __copyProps(__defProp({}, "__esModule", { value: true }), mod);
 var auth_utils_exports = {};
 __export(auth_utils_exports, {
@@ -34,107 +23,116 @@ __export(auth_utils_exports, {
   makeCacheableSignalKeyStore: () => makeCacheableSignalKeyStore
 });
 module.exports = __toCommonJS(auth_utils_exports);
-var import_node_cache = __toESM(require("@cacheable/node-cache"));
 var import_boom = require("@hapi/boom");
 var import_async_hooks = require("async_hooks");
-var import_async_mutex = require("async-mutex");
 var import_crypto = require("crypto");
-var import_p_queue = __toESM(require("../../vendor/p-queue.cjs"));
+var import_lru_cache = require("lru-cache");
 var import_Defaults = require("../Defaults/index.js");
 var import_crypto2 = require("./crypto.js");
 var import_generics = require("./generics.js");
+var import_lock_manager = require("./lock-manager.js");
 var import_pre_key_manager = require("./pre-key-manager.js");
+const LEGACY_NAMESPACE = "__legacy__";
+const lockKeyForRef = (namespace, id) => `${namespace}\0${id}`;
+const lockKeyForRecord = (r) => lockKeyForRef(r.type, r.id);
 function makeCacheableSignalKeyStore(store, logger, _cache) {
-  const cache = _cache || new import_node_cache.default({
-    stdTTL: import_Defaults.DEFAULT_CACHE_TTLS.SIGNAL_STORE,
-    // 5 minutes
-    useClones: false,
-    deleteOnExpire: true
+  const lruCache = new import_lru_cache.LRUCache({
+    ttl: import_Defaults.DEFAULT_CACHE_TTLS.SIGNAL_STORE * 1e3,
+    ttlAutopurge: true
   });
-  const cacheMutex = new import_async_mutex.Mutex();
+  const cache = _cache ?? {
+    get: (key) => lruCache.get(key),
+    set: (key, value) => void lruCache.set(key, value),
+    del: (key) => void lruCache.delete(key),
+    flushAll: () => lruCache.clear()
+  };
+  const cacheLocks = (0, import_lock_manager.makeLockManager)();
   function getUniqueId(type, id) {
     return `${type}.${id}`;
   }
   return {
     async get(type, ids) {
-      return cacheMutex.runExclusive(async () => {
-        const data = {};
-        const idsToFetch = [];
-        for (const id of ids) {
-          const item = await cache.get(getUniqueId(type, id));
-          if (typeof item !== "undefined") {
+      const data = {};
+      const idsToFetch = [];
+      await Promise.all(ids.map((id) => cacheLocks.withLock({ namespace: type, id }, async () => {
+        const item = await cache.get(getUniqueId(type, id));
+        if (typeof item !== "undefined" && item !== null) {
+          data[id] = item;
+        } else {
+          idsToFetch.push(id);
+        }
+      })));
+      if (idsToFetch.length) {
+        logger?.trace({ items: idsToFetch.length }, "loading from store");
+        const fetched = await store.get(type, idsToFetch);
+        await Promise.all(idsToFetch.map((id) => cacheLocks.withLock({ namespace: type, id }, async () => {
+          const current = await cache.get(getUniqueId(type, id));
+          if (typeof current !== "undefined") {
+            if (current !== null)
+              data[id] = current;
+            return;
+          }
+          const item = fetched[id];
+          if (item !== null && item !== void 0) {
             data[id] = item;
-          } else {
-            idsToFetch.push(id);
+            await cache.set(getUniqueId(type, id), item);
           }
-        }
-        if (idsToFetch.length) {
-          logger?.trace({ items: idsToFetch.length }, "loading from store");
-          const fetched = await store.get(type, idsToFetch);
-          for (const id of idsToFetch) {
-            const item = fetched[id];
-            if (item) {
-              data[id] = item;
-              await cache.set(getUniqueId(type, id), item);
-            }
-          }
-        }
-        return data;
-      });
+        })));
+      }
+      return data;
     },
     async set(data) {
-      return cacheMutex.runExclusive(async () => {
-        let keys = 0;
+      const refs = [];
+      for (const type in data) {
+        for (const id in data[type]) {
+          refs.push({ namespace: type, id });
+        }
+      }
+      await cacheLocks.withLocks(refs, async () => {
+        await store.set(data);
+        let updated = 0;
         for (const type in data) {
           for (const id in data[type]) {
-            await cache.set(getUniqueId(type, id), data[type][id]);
-            keys += 1;
+            const value = data[type][id];
+            if (value === null || value === void 0) {
+              await cache.del(getUniqueId(type, id));
+            } else {
+              await cache.set(getUniqueId(type, id), value);
+            }
+            updated += 1;
           }
         }
-        logger?.trace({ keys }, "updated cache");
-        await store.set(data);
+        logger?.trace({ keys: updated }, "updated cache after durable write");
       });
     },
     async clear() {
       await cache.flushAll();
       await store.clear?.();
-    }
+    },
+    // Enumeration cannot be satisfied from the sparse in-memory cache — pass through.
+    // A long-running enumeration must not block point reads/writes for the
+    // duration of a full-store walk.
+    ...store.list ? {
+      list: (type) => store.list(type)
+    } : {},
+    ...store.listIds ? {
+      listIds: (type) => store.listIds(type)
+    } : {}
   };
 }
+const sharedTxStorage = new import_async_hooks.AsyncLocalStorage();
 const addTransactionCapability = (state, logger, { maxCommitRetries, delayBetweenTriesMs }) => {
-  const txStorage = new import_async_hooks.AsyncLocalStorage();
-  const keyQueues = /* @__PURE__ */ new Map();
-  const txMutexes = /* @__PURE__ */ new Map();
-  const txMutexRefCounts = /* @__PURE__ */ new Map();
+  const owner = {};
+  const txStorage = {
+    getStore: () => sharedTxStorage.getStore()?.get(owner),
+    run: (ctx, work) => {
+      const contexts = new Map(sharedTxStorage.getStore());
+      contexts.set(owner, ctx);
+      return sharedTxStorage.run(contexts, work);
+    }
+  };
+  const locks = (0, import_lock_manager.makeLockManager)();
   const preKeyManager = new import_pre_key_manager.PreKeyManager(state, logger);
-  function getQueue(key) {
-    if (!keyQueues.has(key)) {
-      keyQueues.set(key, new import_p_queue.default({ concurrency: 1 }));
-    }
-    return keyQueues.get(key);
-  }
-  function getTxMutex(key) {
-    if (!txMutexes.has(key)) {
-      txMutexes.set(key, new import_async_mutex.Mutex());
-      txMutexRefCounts.set(key, 0);
-    }
-    return txMutexes.get(key);
-  }
-  function acquireTxMutexRef(key) {
-    const count = txMutexRefCounts.get(key) ?? 0;
-    txMutexRefCounts.set(key, count + 1);
-  }
-  function releaseTxMutexRef(key) {
-    const count = (txMutexRefCounts.get(key) ?? 1) - 1;
-    txMutexRefCounts.set(key, count);
-    if (count <= 0) {
-      const mutex = txMutexes.get(key);
-      if (mutex && !mutex.isLocked()) {
-        txMutexes.delete(key);
-        txMutexRefCounts.delete(key);
-      }
-    }
-  }
   function isInTransaction() {
     return !!txStorage.getStore();
   }
@@ -170,7 +168,7 @@ const addTransactionCapability = (state, logger, { maxCommitRetries, delayBetwee
       if (missing.length > 0) {
         ctx.dbQueries++;
         logger.trace({ type, count: missing.length }, "fetching missing keys in transaction");
-        const fetched = await getTxMutex(type).runExclusive(() => state.get(type, missing));
+        const fetched = await locks.withLock({ namespace: "__type__", id: type }, () => state.get(type, missing));
         ctx.cache[type] = ctx.cache[type] || {};
         Object.assign(ctx.cache[type], fetched);
       }
@@ -187,16 +185,35 @@ const addTransactionCapability = (state, logger, { maxCommitRetries, delayBetwee
       const ctx = txStorage.getStore();
       if (!ctx) {
         const types = Object.keys(data);
-        for (const type_ of types) {
-          const type = type_;
-          if (type === "pre-key") {
-            await preKeyManager.validateDeletions(data, type);
+        const lockRefs = [];
+        for (const type of types) {
+          const bucket = data[type];
+          if (!bucket)
+            continue;
+          for (const id of Object.keys(bucket)) {
+            lockRefs.push({ namespace: type, id });
           }
         }
-        await Promise.all(types.map((type) => getQueue(type).add(async () => {
-          const typeData = { [type]: data[type] };
-          await state.set(typeData);
-        })));
+        await locks.withLocks(lockRefs, async () => {
+          if ("pre-key" in data) {
+            await preKeyManager.validateDeletions(data, "pre-key");
+          }
+          let hasAny = false;
+          for (const t of types) {
+            const bucket = data[t];
+            if (bucket && Object.keys(bucket).length > 0) {
+              hasAny = true;
+              break;
+            }
+          }
+          if (hasAny) {
+            await state.set(data);
+          }
+        });
+        return;
+      }
+      if (ctx.sealed) {
+        logger.warn({ types: Object.keys(data) }, "transaction context is sealed; ignoring detached write (M5 guard)");
         return;
       }
       logger.trace({ types: Object.keys(data) }, "caching in transaction");
@@ -214,35 +231,90 @@ const addTransactionCapability = (state, logger, { maxCommitRetries, delayBetwee
     },
     isInTransaction,
     transaction: async (work, key) => {
+      const lockKey = lockKeyForRef(LEGACY_NAMESPACE, key);
       const existing = txStorage.getStore();
-      if (existing) {
-        logger.trace("reusing existing transaction context");
+      if (existing?.heldLocks.has(lockKey)) {
+        logger.trace({ key }, "reusing held legacy lock");
         return work();
       }
-      const mutex = getTxMutex(key);
-      acquireTxMutexRef(key);
-      try {
-        return await mutex.runExclusive(async () => {
-          const ctx = {
-            cache: {},
-            mutations: {},
-            dbQueries: 0
-          };
-          logger.trace("entering transaction");
+      return locks.withLock({ namespace: LEGACY_NAMESPACE, id: key }, async () => {
+        if (existing) {
+          existing.heldLocks.add(lockKey);
           try {
-            const result = await txStorage.run(ctx, work);
-            await commitWithRetry(ctx.mutations);
-            logger.trace({ dbQueries: ctx.dbQueries }, "transaction completed");
-            return result;
-          } catch (error) {
-            logger.error({ error }, "transaction failed, rolling back");
-            throw error;
+            return await work();
+          } finally {
+            existing.heldLocks.delete(lockKey);
           }
-        });
-      } finally {
-        releaseTxMutexRef(key);
-      }
-    }
+        }
+        const ctx = {
+          cache: {},
+          mutations: {},
+          dbQueries: 0,
+          heldLocks: /* @__PURE__ */ new Set([lockKey]),
+          sealed: false
+        };
+        logger.trace("entering transaction");
+        try {
+          const result = await txStorage.run(ctx, work);
+          ctx.sealed = true;
+          await commitWithRetry(ctx.mutations);
+          logger.trace({ dbQueries: ctx.dbQueries }, "transaction completed");
+          return result;
+        } catch (err) {
+          ctx.sealed = true;
+          logger.error({ err }, "transaction failed, rolling back");
+          throw err;
+        }
+      });
+    },
+    transactWith: async (scope, work) => {
+      const existing = txStorage.getStore();
+      const needsAcquire = scope.records.filter((r) => !existing?.heldLocks.has(lockKeyForRecord(r)));
+      const newLockKeys = needsAcquire.map(lockKeyForRecord);
+      const lockRefs = needsAcquire.map((r) => ({ namespace: r.type, id: r.id }));
+      return locks.withLocks(lockRefs, async () => {
+        if (existing) {
+          for (const k of newLockKeys)
+            existing.heldLocks.add(k);
+          try {
+            return await work();
+          } finally {
+            for (const k of newLockKeys)
+              existing.heldLocks.delete(k);
+          }
+        }
+        const ctx = {
+          cache: {},
+          mutations: {},
+          dbQueries: 0,
+          heldLocks: new Set(newLockKeys),
+          sealed: false
+        };
+        logger.trace({ records: scope.records.length }, "entering transactWith");
+        try {
+          const result = await txStorage.run(ctx, work);
+          ctx.sealed = true;
+          await commitWithRetry(ctx.mutations);
+          logger.trace({ dbQueries: ctx.dbQueries }, "transactWith completed");
+          return result;
+        } catch (err) {
+          ctx.sealed = true;
+          logger.error({ err }, "transactWith failed, rolling back");
+          throw err;
+        }
+      });
+    },
+    // Enumeration pass-throughs (Stage 1 type lift). Transactions over `list`
+    // would require a holistic snapshot the cache layer can't provide — these
+    // reads bypass the per-key tx cache by design. Stage 5's adapters
+    // implement these; pre-existing user stores without `list` simply omit
+    // these methods (they're optional on the interface).
+    ...state.list ? {
+      list: (type) => state.list(type)
+    } : {},
+    ...state.listIds ? {
+      listIds: (type) => state.listIds(type)
+    } : {}
   };
 };
 const assertMeId = (creds) => {

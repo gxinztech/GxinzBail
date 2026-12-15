@@ -1,4 +1,3 @@
-"use strict";
 var __defProp = Object.defineProperty;
 var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
 var __getOwnPropNames = Object.getOwnPropertyNames;
@@ -25,10 +24,17 @@ var import_events = require("events");
 var import_url = require("url");
 class AbstractSocketClient extends import_events.EventEmitter {
   constructor(url, config) {
-    super();
+    super({ captureRejections: true });
     this.url = url;
     this.config = config;
     this.setMaxListeners(0);
+  }
+  [import_events.captureRejectionSymbol](err, event) {
+    if (this.onListenerError) {
+      this.onListenerError(err, event);
+    } else {
+      this.emit("error", err);
+    }
   }
 }
 // Annotate the CommonJS export names for ESM import in node:

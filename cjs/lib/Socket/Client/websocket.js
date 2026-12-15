@@ -1,4 +1,3 @@
-"use strict";
 var __create = Object.create;
 var __defProp = Object.defineProperty;
 var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
@@ -52,9 +51,10 @@ class WebSocketClient extends import_types.AbstractSocketClient {
     return this.socket?.readyState === import_ws.default.CONNECTING;
   }
   connect() {
-    if (this.socket) {
+    if (this.socket && this.socket.readyState !== import_ws.default.CLOSED) {
       return;
     }
+    this.socket?.removeAllListeners();
     this.socket = new import_ws.default(this.url, {
       origin: import_Defaults.DEFAULT_ORIGIN,
       headers: this.config.options?.headers,
@@ -63,13 +63,17 @@ class WebSocketClient extends import_types.AbstractSocketClient {
       agent: this.config.agent
     });
     this.socket.setMaxListeners(0);
-    const events = ["close", "error", "upgrade", "message", "open", "ping", "pong", "unexpected-response"];
+    const events = ["close", "error", "upgrade", "message", "open", "ping", "pong"];
     for (const event of events) {
       this.socket?.on(event, (...args) => this.emit(event, ...args));
     }
   }
   async close() {
     if (!this.socket) {
+      return;
+    }
+    if (this.socket.readyState === import_ws.default.CLOSED) {
+      this.socket = null;
       return;
     }
     const closePromise = new Promise((resolve) => {

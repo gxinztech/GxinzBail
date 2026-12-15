@@ -423,6 +423,9 @@ Newest first.
 
 ### 2.0.0
 
+#### Changed
+- Rebased on upstream Baileys 7.2.2 (was 7.0.0-rc14). Our changes were re-applied on top; `proto` now comes from `protococktail`, and the auth-state file store follows upstream.
+
 #### Added
 
 - `sendMusic`: HTML card (artist, song, duration, cover) followed by playable audio. Options `tampilan`, `warna` and `kartu` (your own card HTML).

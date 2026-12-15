@@ -1,4 +1,3 @@
-"use strict";
 var __defProp = Object.defineProperty;
 var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
 var __getOwnPropNames = Object.getOwnPropertyNames;
@@ -23,11 +22,12 @@ __export(groups_exports, {
 });
 module.exports = __toCommonJS(groups_exports);
 var import_boom = require("@hapi/boom");
-var import_WAProto = require("../../WAProto/index.js");
+var import_protococktail = require("../../vendor/protococktail.cjs");
 var import_Types = require("../Types/index.js");
 var import_Utils = require("../Utils/index.js");
 var import_WABinary = require("../WABinary/index.js");
 var import_chats = require("./chats.js");
+var import_mex = require("./mex.js");
 const makeGroupsSocket = (config) => {
   const sock = (0, import_chats.makeChatsSocket)(config);
   const { authState, ev, query, upsertMessage } = sock;
@@ -90,8 +90,19 @@ const makeGroupsSocket = (config) => {
   return {
     ...sock,
     groupMetadata,
-    groupCreate: async (subject, participants) => {
+    groupCreate: async (subject, participants, options = {}) => {
       const key = (0, import_Utils.generateMessageIDV2)();
+      const content = participants.map((jid) => ({
+        tag: "participant",
+        attrs: { jid }
+      }));
+      if (options.memberShareGroupHistoryMode) {
+        content.push({
+          tag: "member_share_group_history_mode",
+          attrs: {},
+          content: options.memberShareGroupHistoryMode
+        });
+      }
       const result = await groupQuery("@g.us", "set", [
         {
           tag: "create",
@@ -99,10 +110,7 @@ const makeGroupsSocket = (config) => {
             subject,
             key
           },
-          content: participants.map((jid) => ({
-            tag: "participant",
-            attrs: { jid }
-          }))
+          content
         }
       ]);
       return extractGroupMetadata(result);
@@ -174,7 +182,12 @@ const makeGroupsSocket = (config) => {
       const node = (0, import_WABinary.getBinaryNodeChild)(result, action);
       const participantsAffected = (0, import_WABinary.getBinaryNodeChildren)(node, "participant");
       return participantsAffected.map((p) => {
-        return { status: p.attrs.error || "200", jid: p.attrs.jid, content: p };
+        return {
+          status: p.attrs.error || "200",
+          jid: p.attrs.jid,
+          ...p.attrs.phone_number ? { phoneNumber: p.attrs.phone_number } : {},
+          content: p
+        };
       });
     },
     groupUpdateDescription: async (jid, description) => {
@@ -236,7 +249,7 @@ const makeGroupsSocket = (config) => {
         }
       ]);
       if (key.id) {
-        inviteMessage = import_WAProto.proto.Message.GroupInviteMessage.fromObject(inviteMessage);
+        inviteMessage = import_protococktail.proto.Message.GroupInviteMessage.fromObject(inviteMessage);
         inviteMessage.inviteExpiration = 0;
         inviteMessage.inviteCode = "";
         ev.emit("messages.update", [
@@ -278,6 +291,22 @@ const makeGroupsSocket = (config) => {
     groupMemberAddMode: async (jid, mode) => {
       await groupQuery(jid, "set", [{ tag: "member_add_mode", attrs: {}, content: mode }]);
     },
+    /**
+     * Sets who may send the recent message history to new members.
+     * WA Web changes this with the MEX mutation WAWebMexUpdateGroupPropertyJobMutation.
+     */
+    groupMemberShareHistoryMode: async (jid, mode) => {
+      const result = await (0, import_mex.executeWMexQuery)({
+        group_id: jid,
+        update: { member_share_group_history_mode: mode === "all_member_share" ? "ALL_MEMBER_SHARE" : "ADMIN_SHARE" }
+      }, import_Types.QueryIds.GROUP_UPDATE_PROPERTY, import_Types.XWAPaths.xwa2_group_update_property, sock.query, sock.generateMessageTag);
+      if (result?.state && result.state !== "ACTIVE") {
+        throw new import_boom.Boom(`group property update failed, group is in ${result.state} state`, {
+          statusCode: 405,
+          data: result
+        });
+      }
+    },
     groupJoinApprovalMode: async (jid, mode) => {
       await groupQuery(jid, "set", [
         { tag: "membership_approval_mode", attrs: {}, content: [{ tag: "group_join", attrs: { state: mode } }] }
@@ -318,6 +347,7 @@ const extractGroupMetadata = (result) => {
   const groupId = group.attrs.id.includes("@") ? group.attrs.id : (0, import_WABinary.jidEncode)(group.attrs.id, "g.us");
   const eph = (0, import_WABinary.getBinaryNodeChild)(group, "ephemeral")?.attrs.expiration;
   const memberAddMode = (0, import_WABinary.getBinaryNodeChildString)(group, "member_add_mode") === "all_member_add";
+  const memberShareGroupHistoryMode = (0, import_WABinary.getBinaryNodeChildString)(group, "member_share_group_history_mode");
   const metadata = {
     id: groupId,
     notify: group.attrs.notify,
@@ -346,6 +376,7 @@ const extractGroupMetadata = (result) => {
     isCommunityAnnounce: !!(0, import_WABinary.getBinaryNodeChild)(group, "default_sub_group"),
     joinApprovalMode: !!(0, import_WABinary.getBinaryNodeChild)(group, "membership_approval_mode"),
     memberAddMode,
+    ...memberShareGroupHistoryMode ? { memberShareGroupHistoryMode } : {},
     participants: (0, import_WABinary.getBinaryNodeChildren)(group, "participant").map(({ attrs }) => {
       return {
         id: attrs.jid,

@@ -1,4 +1,3 @@
-"use strict";
 var __defProp = Object.defineProperty;
 var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
 var __getOwnPropNames = Object.getOwnPropertyNames;
@@ -31,7 +30,7 @@ __export(generic_utils_exports, {
 });
 module.exports = __toCommonJS(generic_utils_exports);
 var import_boom = require("@hapi/boom");
-var import_WAProto = require("../../WAProto/index.js");
+var import_protococktail = require("../../vendor/protococktail.cjs");
 var import_types = require("./types.js");
 const indexCache = /* @__PURE__ */ new WeakMap();
 const getBinaryNodeChildren = (node, childTag) => {
@@ -102,7 +101,7 @@ const getBinaryNodeMessages = ({ content }) => {
   if (Array.isArray(content)) {
     for (const item of content) {
       if (item.tag === "message") {
-        msgs.push(import_WAProto.proto.WebMessageInfo.decode(item.content).toJSON());
+        msgs.push(import_protococktail.proto.WebMessageInfo.decode(item.content).toJSON());
       }
     }
   }

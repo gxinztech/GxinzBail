@@ -1,4 +1,3 @@
-"use strict";
 var __defProp = Object.defineProperty;
 var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
 var __getOwnPropNames = Object.getOwnPropertyNames;
@@ -26,7 +25,7 @@ __export(validate_connection_exports, {
 module.exports = __toCommonJS(validate_connection_exports);
 var import_boom = require("@hapi/boom");
 var import_crypto = require("crypto");
-var import_WAProto = require("../../WAProto/index.js");
+var import_protococktail = require("../../vendor/protococktail.cjs");
 var import_Defaults = require("../Defaults/index.js");
 var import_WABinary = require("../WABinary/index.js");
 var import_crypto2 = require("./crypto.js");
@@ -39,8 +38,8 @@ const getUserAgent = (config) => {
       secondary: config.version[1],
       tertiary: config.version[2]
     },
-    platform: config.browser[1].toLocaleLowerCase().includes("android") ? import_WAProto.proto.ClientPayload.UserAgent.Platform.ANDROID : import_WAProto.proto.ClientPayload.UserAgent.Platform.WEB,
-    releaseChannel: import_WAProto.proto.ClientPayload.UserAgent.ReleaseChannel.RELEASE,
+    platform: config.browser[1].toLocaleLowerCase().includes("android") ? import_protococktail.proto.ClientPayload.UserAgent.Platform.ANDROID : import_protococktail.proto.ClientPayload.UserAgent.Platform.WEB,
+    releaseChannel: import_protococktail.proto.ClientPayload.UserAgent.ReleaseChannel.RELEASE,
     osVersion: "0.1",
     device: "Desktop",
     osBuildNumber: "0.1",
@@ -51,11 +50,10 @@ const getUserAgent = (config) => {
   };
 };
 const PLATFORM_MAP = {
-  "Mac OS": import_WAProto.proto.ClientPayload.WebInfo.WebSubPlatform.DARWIN,
-  Windows: import_WAProto.proto.ClientPayload.WebInfo.WebSubPlatform.WIN_HYBRID
+  Windows: import_protococktail.proto.ClientPayload.WebInfo.WebSubPlatform.WIN_HYBRID
 };
 const getWebInfo = (config) => {
-  let webSubPlatform = import_WAProto.proto.ClientPayload.WebInfo.WebSubPlatform.WEB_BROWSER;
+  let webSubPlatform = import_protococktail.proto.ClientPayload.WebInfo.WebSubPlatform.WEB_BROWSER;
   if (config.syncFullHistory && PLATFORM_MAP[config.browser[0]] && config.browser[1] === "Desktop") {
     webSubPlatform = PLATFORM_MAP[config.browser[0]];
   }
@@ -63,8 +61,8 @@ const getWebInfo = (config) => {
 };
 const getClientPayload = (config) => {
   const payload = {
-    connectType: import_WAProto.proto.ClientPayload.ConnectType.WIFI_UNKNOWN,
-    connectReason: import_WAProto.proto.ClientPayload.ConnectReason.USER_ACTIVATED,
+    connectType: import_protococktail.proto.ClientPayload.ConnectType.WIFI_UNKNOWN,
+    connectReason: import_protococktail.proto.ClientPayload.ConnectReason.USER_ACTIVATED,
     userAgent: getUserAgent(config)
   };
   if (!config.browser[1].toLocaleLowerCase().includes("android")) {
@@ -86,14 +84,14 @@ const generateLoginNode = (userJid, config) => {
     // TODO: investigate (hard set as false atm)
     lidDbMigrated: false
   };
-  return import_WAProto.proto.ClientPayload.fromObject(payload);
+  return import_protococktail.proto.ClientPayload.fromObject(payload);
 };
 const getPlatformType = (platform) => {
   const platformType = platform.toUpperCase();
   if (platformType === "ANDROID") {
-    return import_WAProto.proto.DeviceProps.PlatformType.ANDROID_PHONE;
+    return import_protococktail.proto.DeviceProps.PlatformType.ANDROID_PHONE;
   }
-  return import_WAProto.proto.DeviceProps.PlatformType[platformType] || import_WAProto.proto.DeviceProps.PlatformType.CHROME;
+  return import_protococktail.proto.DeviceProps.PlatformType[platformType] || import_protococktail.proto.DeviceProps.PlatformType.CHROME;
 };
 const generateRegistrationNode = ({ registrationId, signedPreKey, signedIdentityKey }, config) => {
   const appVersionBuf = (0, import_crypto.createHash)("md5").update(config.version.join(".")).digest();
@@ -114,7 +112,7 @@ const generateRegistrationNode = ({ registrationId, signedPreKey, signedIdentity
       supportFbidBotChatHistory: true,
       supportAddOnHistorySyncMigration: void 0,
       supportMessageAssociation: true,
-      supportGroupHistory: false,
+      supportGroupHistory: true,
       onDemandReady: void 0,
       supportGuestChat: void 0
     },
@@ -124,7 +122,7 @@ const generateRegistrationNode = ({ registrationId, signedPreKey, signedIdentity
       tertiary: 7
     }
   };
-  const companionProto = import_WAProto.proto.DeviceProps.encode(companion).finish();
+  const companionProto = import_protococktail.proto.DeviceProps.encode(companion).finish();
   const registerPayload = {
     ...getClientPayload(config),
     passive: false,
@@ -140,7 +138,7 @@ const generateRegistrationNode = ({ registrationId, signedPreKey, signedIdentity
       eSkeySig: signedPreKey.signature
     }
   };
-  return import_WAProto.proto.ClientPayload.fromObject(registerPayload);
+  return import_protococktail.proto.ClientPayload.fromObject(registerPayload);
 };
 const configureSuccessfulPairing = (stanza, { advSecretKey, signedIdentityKey, signalIdentities }) => {
   const msgId = stanza.attrs.id;
@@ -155,19 +153,19 @@ const configureSuccessfulPairing = (stanza, { advSecretKey, signedIdentityKey, s
   const bizName = businessNode?.attrs.name;
   const jid = deviceNode.attrs.jid;
   const lid = deviceNode.attrs.lid;
-  const { details, hmac, accountType } = import_WAProto.proto.ADVSignedDeviceIdentityHMAC.decode(deviceIdentityNode.content);
+  const { details, hmac, accountType } = import_protococktail.proto.ADVSignedDeviceIdentityHMAC.decode(deviceIdentityNode.content);
   let hmacPrefix = Buffer.from([]);
-  if (accountType !== void 0 && accountType === import_WAProto.proto.ADVEncryptionType.HOSTED) {
+  if (accountType !== void 0 && accountType === import_protococktail.proto.ADVEncryptionType.HOSTED) {
     hmacPrefix = import_Defaults.WA_ADV_HOSTED_ACCOUNT_SIG_PREFIX;
   }
   const advSign = (0, import_crypto2.hmacSign)(Buffer.concat([hmacPrefix, details]), Buffer.from(advSecretKey, "base64"));
   if (Buffer.compare(hmac, advSign) !== 0) {
     throw new import_boom.Boom("Invalid account signature");
   }
-  const account = import_WAProto.proto.ADVSignedDeviceIdentity.decode(details);
+  const account = import_protococktail.proto.ADVSignedDeviceIdentity.decode(details);
   const { accountSignatureKey, accountSignature, details: deviceDetails } = account;
-  const deviceIdentity = import_WAProto.proto.ADVDeviceIdentity.decode(deviceDetails);
-  const accountSignaturePrefix = deviceIdentity.deviceType === import_WAProto.proto.ADVEncryptionType.HOSTED ? import_Defaults.WA_ADV_HOSTED_ACCOUNT_SIG_PREFIX : import_Defaults.WA_ADV_ACCOUNT_SIG_PREFIX;
+  const deviceIdentity = import_protococktail.proto.ADVDeviceIdentity.decode(deviceDetails);
+  const accountSignaturePrefix = deviceIdentity.deviceType === import_protococktail.proto.ADVEncryptionType.HOSTED ? import_Defaults.WA_ADV_HOSTED_ACCOUNT_SIG_PREFIX : import_Defaults.WA_ADV_ACCOUNT_SIG_PREFIX;
   const accountMsg = Buffer.concat([accountSignaturePrefix, deviceDetails, signedIdentityKey.public]);
   if (!import_crypto2.Curve.verify(accountSignatureKey, accountMsg, accountSignature)) {
     throw new import_boom.Boom("Failed to verify account signature");
@@ -218,7 +216,7 @@ const encodeSignedDeviceIdentity = (account, includeSignatureKey) => {
   if (!includeSignatureKey || !account.accountSignatureKey?.length) {
     account.accountSignatureKey = null;
   }
-  return import_WAProto.proto.ADVSignedDeviceIdentity.encode(account).finish();
+  return import_protococktail.proto.ADVSignedDeviceIdentity.encode(account).finish();
 };
 // Annotate the CommonJS export names for ESM import in node:
 0 && (module.exports = {

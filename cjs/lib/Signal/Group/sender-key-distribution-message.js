@@ -1,4 +1,3 @@
-"use strict";
 var __defProp = Object.defineProperty;
 var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
 var __getOwnPropNames = Object.getOwnPropertyNames;
@@ -21,7 +20,8 @@ __export(sender_key_distribution_message_exports, {
   SenderKeyDistributionMessage: () => SenderKeyDistributionMessage
 });
 module.exports = __toCommonJS(sender_key_distribution_message_exports);
-var import_WAProto = require("../../../WAProto/index.js");
+var import_protococktail = require("../../../vendor/protococktail.cjs");
+var import_legacy_crypto = require("./legacy-crypto.js");
 var import_ciphertext_message = require("./ciphertext-message.js");
 class SenderKeyDistributionMessage extends import_ciphertext_message.CiphertextMessage {
   constructor(id, iteration, chainKey, signatureKey, serialized) {
@@ -29,7 +29,7 @@ class SenderKeyDistributionMessage extends import_ciphertext_message.CiphertextM
     if (serialized) {
       try {
         const message = serialized.slice(1);
-        const distributionMessage = import_WAProto.proto.SenderKeyDistributionMessage.decode(message).toJSON();
+        const distributionMessage = import_protococktail.proto.SenderKeyDistributionMessage.decode(message).toJSON();
         this.serialized = serialized;
         this.id = distributionMessage.id;
         this.iteration = distributionMessage.iteration;
@@ -44,7 +44,7 @@ class SenderKeyDistributionMessage extends import_ciphertext_message.CiphertextM
       this.iteration = iteration;
       this.chainKey = chainKey;
       this.signatureKey = signatureKey;
-      const message = import_WAProto.proto.SenderKeyDistributionMessage.encode(import_WAProto.proto.SenderKeyDistributionMessage.create({
+      const message = import_protococktail.proto.SenderKeyDistributionMessage.encode(import_protococktail.proto.SenderKeyDistributionMessage.create({
         id,
         iteration,
         chainKey,

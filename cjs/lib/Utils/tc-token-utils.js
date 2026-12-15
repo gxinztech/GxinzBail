@@ -1,4 +1,3 @@
-"use strict";
 var __defProp = Object.defineProperty;
 var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
 var __getOwnPropNames = Object.getOwnPropertyNames;
@@ -21,7 +20,10 @@ __export(tc_token_utils_exports, {
   TC_TOKEN_INDEX_KEY: () => TC_TOKEN_INDEX_KEY,
   buildMergedTcTokenIndexWrite: () => buildMergedTcTokenIndexWrite,
   buildTcTokenFromJid: () => buildTcTokenFromJid,
+  commitTcTokenWithIndex: () => commitTcTokenWithIndex,
   isTcTokenExpired: () => isTcTokenExpired,
+  issueTcTokenIfNeeded: () => issueTcTokenIfNeeded,
+  readTcToken: () => readTcToken,
   readTcTokenIndex: () => readTcTokenIndex,
   resolveIssuanceJid: () => resolveIssuanceJid,
   resolveTcTokenJid: () => resolveTcTokenJid,
@@ -30,11 +32,12 @@ __export(tc_token_utils_exports, {
 });
 module.exports = __toCommonJS(tc_token_utils_exports);
 var import_WABinary = require("../WABinary/index.js");
+var import_generics = require("./generics.js");
 const BOT_PHONE_REGEX = /^1313555\d{4}$|^131655500\d{2}$/;
 function isRegularUser(jid) {
-  if (!jid)
+  const user = (0, import_WABinary.jidDecode)(jid)?.user;
+  if (!jid || !user)
     return false;
-  const user = jid.split("@")[0] ?? "";
   if (user === "0")
     return false;
   if (BOT_PHONE_REGEX.test(user))
@@ -70,6 +73,23 @@ async function buildMergedTcTokenIndexWrite(keys, addedJids) {
   return {
     [TC_TOKEN_INDEX_KEY]: { token: Buffer.from(JSON.stringify([...merged])) }
   };
+}
+async function commitTcTokenWithIndex(keys, addedJids, extraWrites) {
+  const recordIds = [TC_TOKEN_INDEX_KEY, ...Object.keys(extraWrites ?? {})];
+  await keys.transactWith({ records: recordIds.map((id) => ({ type: "tctoken", id })) }, async () => {
+    const persisted = await readTcTokenIndex(keys);
+    const merged = new Set(persisted);
+    for (const jid of addedJids) {
+      if (jid && jid !== TC_TOKEN_INDEX_KEY)
+        merged.add(jid);
+    }
+    await keys.set({
+      tctoken: {
+        ...extraWrites ?? {},
+        [TC_TOKEN_INDEX_KEY]: { token: Buffer.from(JSON.stringify([...merged])) }
+      }
+    });
+  });
 }
 function isTcTokenExpired(timestamp) {
   if (timestamp === null || timestamp === void 0)
@@ -169,12 +189,75 @@ async function storeTcTokensFromIqResult({ result, fallbackJid, keys, getLIDForP
     onNewJidStored?.(storageJid);
   }
 }
+const inFlightIssuances = /* @__PURE__ */ new WeakMap();
+async function readTcToken(sock, jid, logger) {
+  try {
+    const { lidMapping } = sock.signalRepository;
+    const storageJid = await resolveTcTokenJid((0, import_WABinary.jidNormalizedUser)(jid), lidMapping.getLIDForPN.bind(lidMapping));
+    const { [storageJid]: entry } = await sock.authState.keys.get("tctoken", [storageJid]);
+    if (entry?.token?.length && !isTcTokenExpired(entry.timestamp)) {
+      return entry.token;
+    }
+  } catch (err) {
+    logger?.debug({ err, jid }, "failed to read tctoken");
+  }
+}
+async function issueTcTokenIfNeeded(sock, jid, logger) {
+  try {
+    const userJid = (0, import_WABinary.jidNormalizedUser)(jid);
+    if (!isRegularUser(userJid))
+      return;
+    const { keys } = sock.authState;
+    const { lidMapping } = sock.signalRepository;
+    const getLIDForPN = lidMapping.getLIDForPN.bind(lidMapping);
+    const storageJid = await resolveTcTokenJid(userJid, getLIDForPN);
+    let inFlight = inFlightIssuances.get(keys);
+    if (!inFlight) {
+      inFlight = /* @__PURE__ */ new Set();
+      inFlightIssuances.set(keys, inFlight);
+    }
+    if (inFlight.has(storageJid))
+      return;
+    inFlight.add(storageJid);
+    try {
+      const { [storageJid]: entry } = await keys.get("tctoken", [storageJid]);
+      if (!shouldSendNewTcToken(entry?.senderTimestamp))
+        return;
+      const issueTimestamp = (0, import_generics.unixTimestampSeconds)();
+      const issueJid = await resolveIssuanceJid(userJid, sock.serverProps.lidTrustedTokenIssueToLid, getLIDForPN, lidMapping.getPNForLID.bind(lidMapping));
+      const result = await sock.issuePrivacyTokens([issueJid], issueTimestamp);
+      await storeTcTokensFromIqResult({ result, fallbackJid: storageJid, keys, getLIDForPN });
+      await keys.transactWith({
+        records: [
+          { type: "tctoken", id: storageJid },
+          { type: "tctoken", id: TC_TOKEN_INDEX_KEY }
+        ]
+      }, async () => {
+        const { [storageJid]: currentEntry } = await keys.get("tctoken", [storageJid]);
+        await commitTcTokenWithIndex(keys, [storageJid], {
+          [storageJid]: {
+            token: Buffer.alloc(0),
+            ...currentEntry,
+            senderTimestamp: issueTimestamp
+          }
+        });
+      });
+    } finally {
+      inFlight.delete(storageJid);
+    }
+  } catch (err) {
+    logger?.debug({ err }, "tctoken issuance failed");
+  }
+}
 // Annotate the CommonJS export names for ESM import in node:
 0 && (module.exports = {
   TC_TOKEN_INDEX_KEY,
   buildMergedTcTokenIndexWrite,
   buildTcTokenFromJid,
+  commitTcTokenWithIndex,
   isTcTokenExpired,
+  issueTcTokenIfNeeded,
+  readTcToken,
   readTcTokenIndex,
   resolveIssuanceJid,
   resolveTcTokenJid,

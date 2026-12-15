@@ -1,4 +1,3 @@
-"use strict";
 var __defProp = Object.defineProperty;
 var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
 var __getOwnPropNames = Object.getOwnPropertyNames;
@@ -21,27 +20,31 @@ __export(newsletter_exports, {
   makeNewsletterSocket: () => makeNewsletterSocket
 });
 module.exports = __toCommonJS(newsletter_exports);
+var import_boom = require("@hapi/boom");
 var import_Types = require("../Types/index.js");
 var import_messages_media = require("../Utils/messages-media.js");
 var import_WABinary = require("../WABinary/index.js");
 var import_groups = require("./groups.js");
 var import_mex = require("./mex.js");
 const parseNewsletterCreateResponse = (response) => {
+  if (!response?.id) {
+    throw new import_boom.Boom("Failed to create newsletter, the response has no id", { statusCode: 400, data: response });
+  }
   const { id, thread_metadata: thread, viewer_metadata: viewer } = response;
   return {
     id,
     owner: void 0,
-    name: thread.name.text,
-    creation_time: parseInt(thread.creation_time, 10),
-    description: thread.description.text,
-    invite: thread.invite,
-    subscribers: parseInt(thread.subscribers_count, 10),
-    verification: thread.verification,
-    picture: {
+    name: thread?.name?.text ?? "",
+    creation_time: thread?.creation_time ? parseInt(thread.creation_time, 10) : void 0,
+    description: thread?.description?.text,
+    invite: thread?.invite,
+    subscribers: thread?.subscribers_count ? parseInt(thread.subscribers_count, 10) : void 0,
+    verification: thread?.verification,
+    picture: thread?.picture ? {
       id: thread.picture.id,
       directPath: thread.picture.direct_path
-    },
-    mute_state: viewer.mute
+    } : void 0,
+    mute_state: viewer?.mute
   };
 };
 const parseNewsletterMetadata = (result) => {

@@ -1,4 +1,3 @@
-"use strict";
 var __defProp = Object.defineProperty;
 var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
 var __getOwnPropNames = Object.getOwnPropertyNames;
@@ -21,7 +20,7 @@ __export(group_cipher_exports, {
   GroupCipher: () => GroupCipher
 });
 module.exports = __toCommonJS(group_cipher_exports);
-var import_crypto = require("libsignal/src/crypto.js");
+var import_legacy_crypto = require("./legacy-crypto.js");
 var import_sender_key_message = require("./sender-key-message.js");
 var import_sender_key_name = require("./sender-key-name.js");
 var import_sender_key_record = require("./sender-key-record.js");
@@ -87,14 +86,14 @@ class GroupCipher {
   }
   async getPlainText(iv, key, ciphertext) {
     try {
-      return (0, import_crypto.decrypt)(key, ciphertext, iv);
+      return (0, import_legacy_crypto.decrypt)(key, ciphertext, iv);
     } catch (e) {
       throw new Error("InvalidMessageException");
     }
   }
   async getCipherText(iv, key, plaintext) {
     try {
-      return (0, import_crypto.encrypt)(key, plaintext, iv);
+      return (0, import_legacy_crypto.encrypt)(key, plaintext, iv);
     } catch (e) {
       throw new Error("InvalidMessageException");
     }

@@ -1,4 +1,3 @@
-"use strict";
 var __create = Object.create;
 var __defProp = Object.defineProperty;
 var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
@@ -34,7 +33,7 @@ __export(keyhelper_exports, {
 });
 module.exports = __toCommonJS(keyhelper_exports);
 var nodeCrypto = __toESM(require("crypto"));
-var import_curve = require("libsignal/src/curve.js");
+var import_legacy_crypto = require("./legacy-crypto.js");
 function generateSenderKey() {
   return nodeCrypto.randomBytes(32);
 }
@@ -43,7 +42,7 @@ function generateSenderKeyId() {
 }
 function generateSenderSigningKey(key) {
   if (!key) {
-    key = (0, import_curve.generateKeyPair)();
+    key = (0, import_legacy_crypto.generateKeyPair)();
   }
   return {
     public: Buffer.from(key.pubKey),

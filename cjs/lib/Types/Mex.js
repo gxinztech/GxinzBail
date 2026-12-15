@@ -1,4 +1,3 @@
-"use strict";
 var __defProp = Object.defineProperty;
 var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
 var __getOwnPropNames = Object.getOwnPropertyNames;
@@ -40,6 +39,9 @@ var XWAPaths;
   XWAPaths2["xwa2_newsletter_delete_v2"] = "xwa2_newsletter_delete_v2";
   XWAPaths2["xwa2_fetch_account_reachout_timelock"] = "xwa2_fetch_account_reachout_timelock";
   XWAPaths2["xwa2_message_capping_info"] = "xwa2_message_capping_info";
+  XWAPaths2["xwa2_group_update_property"] = "xwa2_group_update_property";
+  XWAPaths2["xwa_product_catalog_get_product_catalog"] = "xwa_product_catalog_get_product_catalog";
+  XWAPaths2["xwa_product_catalog_get_collections"] = "xwa_product_catalog_get_collections";
 })(XWAPaths || (XWAPaths = {}));
 var QueryIds;
 (function(QueryIds2) {
@@ -57,6 +59,12 @@ var QueryIds;
   QueryIds2["DELETE"] = "30062808666639665";
   QueryIds2["REACHOUT_TIMELOCK"] = "23983697327930364";
   QueryIds2["MESSAGE_CAPPING_INFO"] = "24503548349331633";
+  QueryIds2["GROUP_UPDATE_PROPERTY"] = "9418211574894172";
+  QueryIds2["CATALOG"] = "29516483177936279";
+  QueryIds2["CATALOG_COLLECTIONS"] = "29398139243143451";
+  QueryIds2["CATALOG_ADD_PRODUCT"] = "24249359867999500";
+  QueryIds2["CATALOG_EDIT_PRODUCT"] = "9889773371084956";
+  QueryIds2["CATALOG_DELETE_PRODUCT"] = "9376108569185474";
 })(QueryIds || (QueryIds = {}));
 // Annotate the CommonJS export names for ESM import in node:
 0 && (module.exports = {

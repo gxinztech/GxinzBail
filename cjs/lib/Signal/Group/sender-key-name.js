@@ -1,4 +1,3 @@
-"use strict";
 var __defProp = Object.defineProperty;
 var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
 var __getOwnPropNames = Object.getOwnPropertyNames;
@@ -21,6 +20,7 @@ __export(sender_key_name_exports, {
   SenderKeyName: () => SenderKeyName
 });
 module.exports = __toCommonJS(sender_key_name_exports);
+var import_legacy_crypto = require("./legacy-crypto.js");
 function isNull(str) {
   return str === null || str === "";
 }

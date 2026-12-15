@@ -1,4 +1,3 @@
-"use strict";
 var __defProp = Object.defineProperty;
 var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
 var __getOwnPropNames = Object.getOwnPropertyNames;
@@ -21,9 +20,9 @@ __export(sender_key_message_exports, {
   SenderKeyMessage: () => SenderKeyMessage
 });
 module.exports = __toCommonJS(sender_key_message_exports);
-var import_curve = require("libsignal/src/curve.js");
-var import_WAProto = require("../../../WAProto/index.js");
+var import_protococktail = require("../../../vendor/protococktail.cjs");
 var import_ciphertext_message = require("./ciphertext-message.js");
+var import_legacy_crypto = require("./legacy-crypto.js");
 class SenderKeyMessage extends import_ciphertext_message.CiphertextMessage {
   constructor(keyId, iteration, ciphertext, signatureKey, serialized) {
     super();
@@ -32,7 +31,7 @@ class SenderKeyMessage extends import_ciphertext_message.CiphertextMessage {
       const version = serialized[0];
       const message = serialized.slice(1, serialized.length - this.SIGNATURE_LENGTH);
       const signature = serialized.slice(-1 * this.SIGNATURE_LENGTH);
-      const senderKeyMessage = import_WAProto.proto.SenderKeyMessage.decode(message).toJSON();
+      const senderKeyMessage = import_protococktail.proto.SenderKeyMessage.decode(message).toJSON();
       this.serialized = serialized;
       this.messageVersion = (version & 255) >> 4;
       this.keyId = senderKeyMessage.id;
@@ -42,7 +41,7 @@ class SenderKeyMessage extends import_ciphertext_message.CiphertextMessage {
     } else {
       const version = ((this.CURRENT_VERSION << 4 | this.CURRENT_VERSION) & 255) % 256;
       const ciphertextBuffer = Buffer.from(ciphertext);
-      const message = import_WAProto.proto.SenderKeyMessage.encode(import_WAProto.proto.SenderKeyMessage.create({
+      const message = import_protococktail.proto.SenderKeyMessage.encode(import_protococktail.proto.SenderKeyMessage.create({
         id: keyId,
         iteration,
         ciphertext: ciphertextBuffer
@@ -68,12 +67,12 @@ class SenderKeyMessage extends import_ciphertext_message.CiphertextMessage {
   verifySignature(signatureKey) {
     const part1 = this.serialized.slice(0, this.serialized.length - this.SIGNATURE_LENGTH);
     const part2 = this.serialized.slice(-1 * this.SIGNATURE_LENGTH);
-    const res = (0, import_curve.verifySignature)(signatureKey, part1, part2);
+    const res = (0, import_legacy_crypto.verifySignature)(signatureKey, part1, part2);
     if (!res)
       throw new Error("Invalid signature!");
   }
   getSignature(signatureKey, serialized) {
-    return Buffer.from((0, import_curve.calculateSignature)(signatureKey, serialized));
+    return Buffer.from((0, import_legacy_crypto.calculateSignature)(signatureKey, serialized));
   }
   serialize() {
     return this.serialized;

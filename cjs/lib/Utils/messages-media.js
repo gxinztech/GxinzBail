@@ -1,4 +1,3 @@
-"use strict";
 var __create = Object.create;
 var __defProp = Object.defineProperty;
 var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
@@ -48,8 +47,12 @@ __export(messages_media_exports, {
   getStatusCodeForMediaRetry: () => getStatusCodeForMediaRetry,
   getStream: () => getStream,
   getUrlFromDirectPath: () => getUrlFromDirectPath,
+  getVideoMetadata: () => getVideoMetadata,
   getWAUploadToServer: () => getWAUploadToServer,
   hkdfInfoKey: () => hkdfInfoKey,
+  isAnimatedWebp: () => isAnimatedWebp,
+  isAnimatedWebpFile: () => isAnimatedWebpFile,
+  isWhatsAppMediaHost: () => isWhatsAppMediaHost,
   mediaMessageSHA256B64: () => mediaMessageSHA256B64,
   toBuffer: () => toBuffer,
   toReadable: () => toReadable,
@@ -65,27 +68,21 @@ var import_fs = require("fs");
 var import_net = require("net");
 var import_os = require("os");
 var import_path = require("path");
+var import_protococktail = require("../../vendor/protococktail.cjs");
 var import_stream = require("stream");
 var import_url = require("url");
-var import_WAProto = require("../../WAProto/index.js");
 var import_Defaults = require("../Defaults/index.js");
 var import_WABinary = require("../WABinary/index.js");
+var import_audio_duration = require("./audio-duration.js");
 var import_crypto = require("./crypto.js");
 var import_generics = require("./generics.js");
+var import_media_image = require("./media-image.js");
 const getTmpFilesDirectory = () => (0, import_os.tmpdir)();
-const getImageProcessingLibrary = async () => {
-  const [jimp, sharp] = await Promise.all([import("jimp").catch(() => {
-  }), import("sharp").catch(() => {
-  })]);
-  if (sharp) {
-    return { sharp };
-  }
-  if (jimp) {
-    return { jimp };
-  }
-  throw new import_boom.Boom("No image processing library available");
-};
 const hkdfInfoKey = (type) => {
+  const override = import_Defaults.MEDIA_HKDF_INFO_OVERRIDES[type];
+  if (override) {
+    return override;
+  }
   const hkdfInfo = import_Defaults.MEDIA_HKDF_KEY_MAPPING[type];
   return `WhatsApp ${hkdfInfo} Keys`;
 };
@@ -148,11 +145,23 @@ const extractVideoThumb = async (path, destPath, time, size) => new Promise((res
     }
   });
 });
+const WEBP_ANIMATION_HEADER_LENGTH = 21;
+const isAnimatedWebp = (buffer) => buffer.length >= WEBP_ANIMATION_HEADER_LENGTH && buffer.toString("latin1", 0, 4) === "RIFF" && buffer.toString("latin1", 8, 12) === "WEBP" && buffer.toString("latin1", 12, 16) === "VP8X" && (buffer[20] & 2) !== 0;
+const isAnimatedWebpFile = async (filePath) => {
+  const file = await import_fs.promises.open(filePath, "r");
+  try {
+    const header = Buffer.alloc(WEBP_ANIMATION_HEADER_LENGTH);
+    const { bytesRead } = await file.read(header, 0, header.length, 0);
+    return isAnimatedWebp(header.subarray(0, bytesRead));
+  } finally {
+    await file.close();
+  }
+};
 const extractImageThumb = async (bufferOrFilePath, width = 32) => {
   if (bufferOrFilePath instanceof import_stream.Readable) {
     bufferOrFilePath = await toBuffer(bufferOrFilePath);
   }
-  const lib = await getImageProcessingLibrary();
+  const lib = await (0, import_media_image.getImageProcessingLibrary)();
   if ("sharp" in lib && typeof lib.sharp?.default === "function") {
     const img = lib.sharp.default(bufferOrFilePath);
     const dimensions = await img.metadata();
@@ -164,7 +173,7 @@ const extractImageThumb = async (bufferOrFilePath, width = 32) => {
         height: dimensions.height
       }
     };
-  } else if ("jimp" in lib && typeof lib.jimp?.Jimp === "object") {
+  } else if ("jimp" in lib && typeof lib.jimp?.Jimp === "function") {
     const jimp = await lib.jimp.Jimp.read(bufferOrFilePath);
     const dimensions = {
       width: jimp.width,
@@ -189,7 +198,7 @@ const generateProfilePicture = async (mediaUpload, dimensions) => {
     const { stream } = await getStream(mediaUpload);
     buffer = await toBuffer(stream);
   }
-  const lib = await getImageProcessingLibrary();
+  const lib = await (0, import_media_image.getImageProcessingLibrary)();
   let img;
   if ("sharp" in lib && typeof lib.sharp?.default === "function") {
     img = lib.sharp.default(buffer).resize(w, h).jpeg({
@@ -211,20 +220,40 @@ const mediaMessageSHA256B64 = (message) => {
   const media = Object.values(message)[0];
   return media?.fileSha256 && Buffer.from(media.fileSha256).toString("base64");
 };
-async function getAudioDuration(buffer) {
-  const musicMetadata = await import("music-metadata");
-  let metadata;
-  const options = {
-    duration: true
-  };
-  if (Buffer.isBuffer(buffer)) {
-    metadata = await musicMetadata.parseBuffer(buffer, void 0, options);
-  } else if (typeof buffer === "string") {
-    metadata = await musicMetadata.parseFile(buffer, options);
-  } else {
-    metadata = await musicMetadata.parseStream(buffer, void 0, options);
+const MAX_AUDIO_STREAM_BYTES = 64 * 1024 * 1024;
+const readAudioDurationSafely = async (source) => {
+  try {
+    return await (0, import_audio_duration.readAudioDuration)(source);
+  } catch (error) {
+    if (error instanceof RangeError) {
+      return void 0;
+    }
+    throw error;
   }
-  return metadata.format.duration;
+};
+async function getAudioDuration(buffer) {
+  if (Buffer.isBuffer(buffer)) {
+    return readAudioDurationSafely((0, import_audio_duration.bufferSource)(buffer));
+  }
+  if (typeof buffer === "string") {
+    const file = await import_fs.promises.open(buffer, "r");
+    try {
+      return await readAudioDurationSafely(await (0, import_audio_duration.fileSource)(file));
+    } finally {
+      await file.close();
+    }
+  }
+  const chunks = [];
+  let length = 0;
+  for await (const chunk of buffer) {
+    const data = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    length += data.length;
+    if (length > MAX_AUDIO_STREAM_BYTES) {
+      return void 0;
+    }
+    chunks.push(data);
+  }
+  return readAudioDurationSafely((0, import_audio_duration.bufferSource)(Buffer.concat(chunks)));
 }
 async function getAudioWaveform(buffer, logger) {
   try {
@@ -238,8 +267,11 @@ async function getAudioWaveform(buffer, logger) {
     } else {
       audioData = await toBuffer(buffer);
     }
-    const audioBuffer = await decoder(audioData);
-    const rawData = audioBuffer.getChannelData(0);
+    const decoded = await decoder(audioData);
+    const rawData = typeof decoded?.getChannelData === "function" ? decoded.getChannelData(0) : decoded?.channelData?.[0];
+    if (!rawData?.length) {
+      throw new Error("decoded audio has no channel data");
+    }
     const samples = 64;
     const blockSize = Math.floor(rawData.length / samples);
     const filteredData = [];
@@ -319,11 +351,61 @@ async function generateThumbnail(file, mediaType, options) {
     originalImageDimensions
   };
 }
-const MAX_REDIRECTS = 5;
+async function getVideoMetadata(filePath) {
+  const file = await import_fs.promises.open(filePath, "r");
+  try {
+    const source = await (0, import_audio_duration.fileSource)(file);
+    const budget = (0, import_audio_duration.newMp4BoxBudget)();
+    const moov = (await (0, import_audio_duration.readMp4Boxes)(source, 0, source.size, budget)).find((box) => box.type === "moov");
+    if (!moov) {
+      return void 0;
+    }
+    const moovChildren = await (0, import_audio_duration.readMp4Boxes)(source, moov.start, moov.end, budget);
+    const metadata = {};
+    const mvhd = await (0, import_audio_duration.readMp4TimedHeader)(source, moovChildren.find((box) => box.type === "mvhd"));
+    if (mvhd) {
+      const seconds = Math.ceil(mvhd.duration / mvhd.timescale);
+      if (seconds <= 4294967295) {
+        metadata.seconds = seconds;
+      }
+    }
+    for (const trak of moovChildren.filter((box) => box.type === "trak")) {
+      const trakChildren = await (0, import_audio_duration.readMp4Boxes)(source, trak.start, trak.end, budget);
+      const mdia = trakChildren.find((box) => box.type === "mdia");
+      const hdlr = mdia && (await (0, import_audio_duration.readMp4Boxes)(source, mdia.start, mdia.end, budget)).find((box) => box.type === "hdlr");
+      const tkhd = trakChildren.find((box) => box.type === "tkhd");
+      if (!hdlr || !tkhd) {
+        continue;
+      }
+      const handlerType = (await (0, import_audio_duration.readMp4BoxData)(source, hdlr, 12)).toString("latin1", 8, 12);
+      if (handlerType !== "vide") {
+        continue;
+      }
+      const data = await (0, import_audio_duration.readMp4BoxData)(source, tkhd, 96);
+      const isV1 = data[0] === 1;
+      const matrixOffset = isV1 ? 52 : 40;
+      if (data[0] !== 0 && !isV1 || data.length < matrixOffset + 44) {
+        continue;
+      }
+      const width = Math.round(data.readUInt32BE(matrixOffset + 36) / 65536);
+      const height = Math.round(data.readUInt32BE(matrixOffset + 40) / 65536);
+      if (!width || !height) {
+        continue;
+      }
+      const isRotated = data.readInt32BE(matrixOffset) === 0 && data.readInt32BE(matrixOffset + 16) === 0;
+      metadata.width = isRotated ? height : width;
+      metadata.height = isRotated ? width : height;
+      break;
+    }
+    return metadata.seconds || metadata.width ? metadata : void 0;
+  } finally {
+    await file.close();
+  }
+}
 const isPrivateIPv4 = (ip) => {
   const [a, b] = ip.split(".").map(Number);
   return a === 0 || a === 10 || a === 127 || a === 100 && b >= 64 && b <= 127 || // carrier-grade NAT
-  a === 169 && b === 254 || // link-local, includes cloud metadata 169.254.169.254
+  a === 169 && b === 254 || // link-local, termasuk metadata cloud 169.254.169.254
   a === 172 && b >= 16 && b <= 31 || a === 192 && b === 168 || a === 192 && b === 0 || a === 198 && (b === 18 || b === 19) || a >= 224;
 };
 const isPrivateAddress = (address) => {
@@ -378,29 +460,42 @@ const assertPublicUrl = async (url, hasDispatcher) => {
     throw blocked();
   }
 };
+const MAX_MEDIA_REDIRECTS = 5;
 const getHttpStream = async (url, options = {}) => {
+  const { isAllowedRedirect } = options;
   let current = new import_url.URL(url.toString());
-  for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
+  const initialOrigin = current.origin;
+  let response;
+  for (let redirects = 0; ; redirects++) {
     if (!options.allowPrivateNetwork) {
       await assertPublicUrl(current, !!options.dispatcher);
     }
-    const response = await fetch(current.toString(), {
+    const headers = new Headers(options.headers);
+    if (current.origin !== initialOrigin) {
+      headers.delete("authorization");
+      headers.delete("cookie");
+      headers.delete("proxy-authorization");
+    }
+    response = await fetch(current.toString(), {
       dispatcher: options.dispatcher,
       method: "GET",
-      headers: options.headers,
+      headers,
+      signal: options.signal,
       redirect: "manual"
     });
     const location = response.headers.get("location");
-    if (response.status >= 300 && response.status < 400 && location) {
-      await response.body?.cancel?.().catch(() => {
-      });
-      current = new import_url.URL(location, current);
-      continue;
+    if (![301, 302, 303, 307, 308].includes(response.status) || !location) {
+      break;
     }
-    if (!response.ok) {
-      throw new import_boom.Boom(`Failed to fetch stream from ${url}`, { statusCode: response.status, data: { url } });
+    await response.body?.cancel();
+    const next = new import_url.URL(location, current);
+    if (redirects >= MAX_MEDIA_REDIRECTS || isAllowedRedirect && !isAllowedRedirect(next)) {
+      throw new import_boom.Boom("Media redirect is not allowed", { statusCode: 400, data: { url: next.host } });
     }
-    return response.body instanceof import_stream.Readable ? response.body : import_stream.Readable.fromWeb(response.body);
+    current = next;
+  }
+  if (!response.ok) {
+    throw new import_boom.Boom(`Failed to fetch stream from ${url}`, { statusCode: response.status, data: { url } });
   }
   throw new import_boom.Boom(`Too many redirects fetching ${url}`, { statusCode: 400, data: { url } });
 };
@@ -492,26 +587,63 @@ const AES_CHUNK_SIZE = 16;
 const toSmallestChunkSize = (num) => {
   return Math.floor(num / AES_CHUNK_SIZE) * AES_CHUNK_SIZE;
 };
-const getUrlFromDirectPath = (directPath, host = DEF_MEDIA_HOST) => `https://${host}${directPath}`;
-const extractHost = (url) => {
+const invalidMediaUrl = (message) => new import_boom.Boom(message, { statusCode: 400 });
+const getUrlFromDirectPath = (directPath, host = DEF_MEDIA_HOST) => {
+  if (typeof directPath !== "string" || !directPath.startsWith("/") || directPath.startsWith("//")) {
+    throw invalidMediaUrl("Invalid media directPath");
+  }
+  const url = `https://${host}${directPath}`;
+  let parsed;
+  let expectedHost;
+  try {
+    parsed = new import_url.URL(url);
+    expectedHost = new import_url.URL(`https://${host}`).host;
+  } catch {
+    throw invalidMediaUrl("Invalid media URL");
+  }
+  if (parsed.protocol !== "https:" || parsed.host !== expectedHost) {
+    throw invalidMediaUrl("Invalid media URL");
+  }
+  return url;
+};
+const PLACEHOLDER_MEDIA_HOST = "a.whatsapp.net";
+const MEDIA_HOST_DOMAIN = "whatsapp.net";
+const isWhatsAppMediaHost = (host) => {
+  const hostname = host.toLowerCase();
+  return hostname !== PLACEHOLDER_MEDIA_HOST && hostname.endsWith(`.${MEDIA_HOST_DOMAIN}`);
+};
+const parseTrustedMediaUrl = (url, trustedHost) => {
   if (!url)
     return void 0;
   try {
-    return new import_url.URL(url).host;
+    const parsed = new import_url.URL(url);
+    if (parsed.protocol !== "https:" || parsed.port || parsed.username || parsed.password || !isWhatsAppMediaHost(parsed.hostname) && parsed.host !== trustedHost) {
+      return void 0;
+    }
+    return parsed;
   } catch {
     return void 0;
   }
 };
 const downloadContentFromMessage = async ({ mediaKey, directPath, url }, type, opts = {}) => {
-  const fallbackHost = opts.host ?? extractHost(url);
-  const downloadUrl = directPath ? getUrlFromDirectPath(directPath, fallbackHost) : url;
+  const trustedUrl = parseTrustedMediaUrl(url, opts.host);
+  let downloadUrl;
+  if (directPath) {
+    downloadUrl = getUrlFromDirectPath(directPath, opts.host ?? trustedUrl?.host);
+  } else if (url) {
+    if (!trustedUrl) {
+      throw invalidMediaUrl("Media URL is not on a WhatsApp media host");
+    }
+    downloadUrl = trustedUrl.toString();
+  }
   if (!downloadUrl) {
-    throw new import_boom.Boom("No valid media URL or directPath present in message", { statusCode: 400 });
+    throw invalidMediaUrl("No valid media URL or directPath present in message");
   }
   const keys = await getMediaKeys(mediaKey, type);
   return downloadEncryptedContent(downloadUrl, keys, opts);
 };
-const downloadEncryptedContent = async (downloadUrl, { cipherKey, iv }, { startByte, endByte, options } = {}) => {
+const MEDIA_MAC_LENGTH = 10;
+const downloadEncryptedContent = async (downloadUrl, { cipherKey, iv, macKey }, { startByte, endByte, options } = {}) => {
   let bytesFetched = 0;
   let startChunk = 0;
   let firstBlockIsIV = false;
@@ -535,16 +667,20 @@ const downloadEncryptedContent = async (downloadUrl, { cipherKey, iv }, { startB
       headers.Range += endChunk;
     }
   }
+  const initialHost = new import_url.URL(downloadUrl).host;
   const fetched = await getHttpStream(downloadUrl, {
     ...options || {},
-    headers
+    headers,
+    isAllowedRedirect: (next) => next.protocol === "https:" && !next.username && !next.password && (next.host === initialHost || !next.port && isWhatsAppMediaHost(next.hostname))
   });
   let remainingBytes = Buffer.from([]);
   let aes;
+  const isPartial = Boolean(startByte || endByte || Object.keys(headers).some((name) => name.toLowerCase() === "range"));
+  const hmac = !isPartial && macKey ? Crypto.createHmac("sha256", macKey).update(iv) : void 0;
   const pushBytes = (bytes, push) => {
     if (startByte || endByte) {
       const start = bytesFetched >= startByte ? void 0 : Math.max(startByte - bytesFetched, 0);
-      const end = bytesFetched + bytes.length < endByte ? void 0 : Math.max(endByte - bytesFetched, 0);
+      const end = !endByte || bytesFetched + bytes.length < endByte ? void 0 : Math.max(endByte - bytesFetched, 0);
       push(bytes.slice(start, end));
       bytesFetched += bytes.length;
     } else {
@@ -554,10 +690,16 @@ const downloadEncryptedContent = async (downloadUrl, { cipherKey, iv }, { startB
   const output = new import_stream.Transform({
     transform(chunk, _, callback) {
       let data = remainingBytes.length ? Buffer.concat([remainingBytes, chunk]) : chunk;
-      const decryptLength = toSmallestChunkSize(data.length);
+      const reserved = hmac ? MEDIA_MAC_LENGTH : 0;
+      const decryptLength = toSmallestChunkSize(Math.max(data.length - reserved, 0));
       remainingBytes = data.slice(decryptLength);
       data = data.slice(0, decryptLength);
+      hmac?.update(data);
       if (!aes) {
+        if (firstBlockIsIV && data.length < AES_CHUNK_SIZE) {
+          callback();
+          return;
+        }
         let ivValue = iv;
         if (firstBlockIsIV) {
           ivValue = data.slice(0, AES_CHUNK_SIZE);
@@ -577,6 +719,18 @@ const downloadEncryptedContent = async (downloadUrl, { cipherKey, iv }, { startB
     },
     final(callback) {
       try {
+        if (hmac) {
+          if (remainingBytes.length !== MEDIA_MAC_LENGTH) {
+            throw new import_boom.Boom("Media file is truncated or malformed", { statusCode: 400 });
+          }
+          const expectedMac = hmac.digest().subarray(0, MEDIA_MAC_LENGTH);
+          if (!Crypto.timingSafeEqual(expectedMac, remainingBytes)) {
+            throw new import_boom.Boom("Media MAC mismatch", { statusCode: 400 });
+          }
+        }
+        if (!aes) {
+          throw new import_boom.Boom("Media file is empty", { statusCode: 400 });
+        }
         pushBytes(aes.final(), (b) => this.push(b));
         callback();
       } catch (error) {
@@ -584,7 +738,9 @@ const downloadEncryptedContent = async (downloadUrl, { cipherKey, iv }, { startB
       }
     }
   });
-  return fetched.pipe(output, { end: true });
+  (0, import_stream.pipeline)(fetched, output, () => {
+  });
+  return output;
 };
 function extensionForMediaMessage(message) {
   const getExtension = (mimetype) => mimetype.split(";")[0]?.split("/")[1];
@@ -601,7 +757,8 @@ function extensionForMediaMessage(message) {
 const isNodeRuntime = () => {
   return typeof process !== "undefined" && process.versions?.node !== null && typeof process.versions.bun === "undefined" && typeof globalThis.Deno === "undefined";
 };
-const uploadWithNodeHttp = async ({ url, filePath, headers, timeoutMs, agent }, redirectCount = 0) => {
+const DEFAULT_UPLOAD_IDLE_TIMEOUT_MS = 6e4;
+const uploadWithNodeHttp = async ({ url, filePath, headers, timeoutMs = DEFAULT_UPLOAD_IDLE_TIMEOUT_MS, agent }, redirectCount = 0) => {
   if (redirectCount > 5) {
     throw new Error("Too many redirects");
   }
@@ -650,6 +807,11 @@ const uploadWithNodeHttp = async ({ url, filePath, headers, timeoutMs, agent }, 
       reject(new Error("Upload timeout"));
     });
     const stream = (0, import_fs.createReadStream)(filePath);
+    req.on("close", () => {
+      if (!stream.readableEnded) {
+        stream.destroy();
+      }
+    });
     stream.pipe(req);
     stream.on("error", (err) => {
       req.destroy();
@@ -684,11 +846,22 @@ const uploadMedia = async (params, logger) => {
     return uploadWithFetch(params);
   }
 };
+const NEWSLETTER_MEDIA_PATHS = {
+  audio: "/newsletter/newsletter-audio",
+  gif: "/newsletter/newsletter-gif",
+  image: "/newsletter/newsletter-image",
+  ptt: "/newsletter/newsletter-ptt",
+  ptv: "/newsletter/newsletter-ptv",
+  sticker: "/newsletter/newsletter-sticker",
+  video: "/newsletter/newsletter-video"
+};
+const NEWSLETTER_SERVER_THUMB_MEDIA_TYPES = /* @__PURE__ */ new Set(["image", "video"]);
 const getWAUploadToServer = ({ customUploadHosts, fetchAgent, logger, options }, refreshMediaConn) => {
-  return async (filePath, { mediaType, fileEncSha256B64, timeoutMs }) => {
+  return async (filePath, { mediaType, fileEncSha256B64, timeoutMs, newsletter }) => {
     let uploadInfo = await refreshMediaConn(false);
     let urls;
     const hosts = [...customUploadHosts, ...uploadInfo.hosts];
+    const mediaPath = (newsletter ? NEWSLETTER_MEDIA_PATHS[mediaType] : void 0) ?? import_Defaults.MEDIA_PATH_MAP[mediaType];
     fileEncSha256B64 = encodeBase64EncodedStringForUpload(fileEncSha256B64);
     const customHeaders = (() => {
       const hdrs = options?.headers;
@@ -704,7 +877,8 @@ const getWAUploadToServer = ({ customUploadHosts, fetchAgent, logger, options },
     for (const { hostname } of hosts) {
       logger.debug(`uploading to "${hostname}"`);
       const auth = encodeURIComponent(uploadInfo.auth);
-      const url = `https://${hostname}${import_Defaults.MEDIA_PATH_MAP[mediaType]}/${fileEncSha256B64}?auth=${auth}&token=${fileEncSha256B64}`;
+      const serverThumb = newsletter && NEWSLETTER_SERVER_THUMB_MEDIA_TYPES.has(mediaType) ? "&server_thumb_gen=1" : "";
+      const url = `https://${hostname}${mediaPath}/${fileEncSha256B64}?auth=${auth}&token=${fileEncSha256B64}${serverThumb}`;
       let result;
       try {
         result = await uploadMedia({
@@ -720,7 +894,12 @@ const getWAUploadToServer = ({ customUploadHosts, fetchAgent, logger, options },
             directPath: result.direct_path,
             meta_hmac: result.meta_hmac,
             fbid: result.fbid,
-            ts: result.ts
+            ts: result.ts,
+            ...typeof result.handle === "string" && result.handle ? { handle: result.handle } : {},
+            ...result.thumbnail_info?.thumbnail_direct_path ? {
+              thumbnailDirectPath: result.thumbnail_info.thumbnail_direct_path,
+              thumbnailSha256: result.thumbnail_info.thumbnail_sha256
+            } : {}
           };
           break;
         } else {
@@ -739,11 +918,14 @@ const getWAUploadToServer = ({ customUploadHosts, fetchAgent, logger, options },
   };
 };
 const getMediaRetryKey = (mediaKey) => {
+  if (typeof mediaKey === "string") {
+    mediaKey = Buffer.from(mediaKey.replace("data:;base64,", ""), "base64");
+  }
   return (0, import_crypto.hkdf)(mediaKey, 32, { info: "WhatsApp Media Retry Notification" });
 };
 const encryptMediaRetryRequest = (key, mediaKey, meId) => {
   const recp = { stanzaId: key.id };
-  const recpBuffer = import_WAProto.proto.ServerErrorReceipt.encode(recp).finish();
+  const recpBuffer = import_protococktail.proto.ServerErrorReceipt.encode(recp).finish();
   const iv = Crypto.randomBytes(12);
   const retryKey = getMediaRetryKey(mediaKey);
   const ciphertext = (0, import_crypto.aesEncryptGCM)(recpBuffer, retryKey, iv, Buffer.from(key.id));
@@ -811,14 +993,17 @@ const decodeMediaRetryNode = (node) => {
 const decryptMediaRetryData = ({ ciphertext, iv }, mediaKey, msgId) => {
   const retryKey = getMediaRetryKey(mediaKey);
   const plaintext = (0, import_crypto.aesDecryptGCM)(ciphertext, retryKey, iv, Buffer.from(msgId));
-  return import_WAProto.proto.MediaRetryNotification.decode(plaintext);
+  return import_protococktail.proto.MediaRetryNotification.decode(plaintext);
 };
-const getStatusCodeForMediaRetry = (code) => MEDIA_RETRY_STATUS_MAP[code];
+const getStatusCodeForMediaRetry = (code) => (
+  // eslint-disable-next-line @typescript-eslint/no-unnecessary-type-assertion -- the cast is required at runtime; eslint disagrees with tsc here
+  MEDIA_RETRY_STATUS_MAP[code]
+);
 const MEDIA_RETRY_STATUS_MAP = {
-  [import_WAProto.proto.MediaRetryNotification.ResultType.SUCCESS]: 200,
-  [import_WAProto.proto.MediaRetryNotification.ResultType.DECRYPTION_ERROR]: 412,
-  [import_WAProto.proto.MediaRetryNotification.ResultType.NOT_FOUND]: 404,
-  [import_WAProto.proto.MediaRetryNotification.ResultType.GENERAL_ERROR]: 418
+  [import_protococktail.proto.MediaRetryNotification.ResultType.SUCCESS]: 200,
+  [import_protococktail.proto.MediaRetryNotification.ResultType.DECRYPTION_ERROR]: 412,
+  [import_protococktail.proto.MediaRetryNotification.ResultType.NOT_FOUND]: 404,
+  [import_protococktail.proto.MediaRetryNotification.ResultType.GENERAL_ERROR]: 418
 };
 // Annotate the CommonJS export names for ESM import in node:
 0 && (module.exports = {
@@ -842,8 +1027,12 @@ const MEDIA_RETRY_STATUS_MAP = {
   getStatusCodeForMediaRetry,
   getStream,
   getUrlFromDirectPath,
+  getVideoMetadata,
   getWAUploadToServer,
   hkdfInfoKey,
+  isAnimatedWebp,
+  isAnimatedWebpFile,
+  isWhatsAppMediaHost,
   mediaMessageSHA256B64,
   toBuffer,
   toReadable,

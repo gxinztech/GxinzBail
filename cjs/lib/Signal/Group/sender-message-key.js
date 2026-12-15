@@ -1,4 +1,3 @@
-"use strict";
 var __defProp = Object.defineProperty;
 var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
 var __getOwnPropNames = Object.getOwnPropertyNames;
@@ -21,10 +20,10 @@ __export(sender_message_key_exports, {
   SenderMessageKey: () => SenderMessageKey
 });
 module.exports = __toCommonJS(sender_message_key_exports);
-var import_crypto = require("libsignal/src/crypto.js");
+var import_legacy_crypto = require("./legacy-crypto.js");
 class SenderMessageKey {
   constructor(iteration, seed) {
-    const derivative = (0, import_crypto.deriveSecrets)(seed, Buffer.alloc(32), Buffer.from("WhisperGroup"));
+    const derivative = (0, import_legacy_crypto.deriveSecrets)(seed, Buffer.alloc(32), Buffer.from("WhisperGroup"));
     const keys = new Uint8Array(32);
     keys.set(new Uint8Array(derivative[0].slice(16)));
     keys.set(new Uint8Array(derivative[1].slice(0, 16)), 16);

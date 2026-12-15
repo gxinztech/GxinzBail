@@ -1,4 +1,3 @@
-"use strict";
 var __defProp = Object.defineProperty;
 var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
 var __getOwnPropNames = Object.getOwnPropertyNames;
@@ -21,6 +20,7 @@ __export(sender_key_state_exports, {
   SenderKeyState: () => SenderKeyState
 });
 module.exports = __toCommonJS(sender_key_state_exports);
+var import_legacy_crypto = require("./legacy-crypto.js");
 var import_sender_chain_key = require("./sender-chain-key.js");
 var import_sender_message_key = require("./sender-message-key.js");
 class SenderKeyState {

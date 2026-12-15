@@ -1,4 +1,4 @@
-import type { proto } from '../../WAProto/index.js';
+import type { proto } from 'protococktail';
 import type { AccountSettings } from './Auth.js';
 import type { QuickReplyAction } from './Bussines.js';
 import type { BufferedEventData } from './Events.js';
@@ -27,6 +27,7 @@ export type BotListInfo = {
     personaId: string;
 };
 export type ChatMutation = {
+    operation?: proto.SyncdMutation.SyncdOperation;
     syncAction: proto.ISyncActionData;
     index: string[];
 };
@@ -40,6 +41,11 @@ export type WAPatchCreate = {
 export type Chat = proto.IConversation & {
     /** unix timestamp of when the last message was received in the chat */
     lastMessageRecvTimestamp?: number;
+    /**
+     * for groups: whether to share recent messages by default when adding members,
+     * synced through the `group_history_toggle` app state action
+     */
+    groupHistoryToggle?: boolean;
 };
 export type ChatUpdate = Partial<Chat & {
     /**
@@ -98,6 +104,10 @@ export type ChatModification = {
 } | {
     disableLinkPreviews: proto.SyncActionValue.IPrivacySettingDisableLinkPreviewsAction;
 } | {
+    chatAssignment: {
+        agentId: string;
+    };
+} | {
     addLabel: LabelActionBody;
 } | {
     addChatLabel: ChatLabelAssociationActionBody;
@@ -109,6 +119,10 @@ export type ChatModification = {
     removeMessageLabel: MessageLabelAssociationActionBody;
 } | {
     quickReply: QuickReplyAction;
+}
+/** group only: share recent messages by default when adding members (`group_history_toggle`) */
+ | {
+    groupHistoryToggle: boolean;
 };
 export type InitialReceivedChatsState = {
     [jid: string]: {
@@ -121,4 +135,3 @@ export type InitialReceivedChatsState = {
 export type InitialAppStateSyncOptions = {
     accountSettings: AccountSettings;
 };
-//# sourceMappingURL=Chat.d.ts.map

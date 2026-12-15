@@ -1,4 +1,3 @@
-"use strict";
 var __defProp = Object.defineProperty;
 var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
 var __getOwnPropNames = Object.getOwnPropertyNames;
@@ -31,25 +30,56 @@ const makeMutex = () => {
     }
   };
 };
+let warnedUnkeyed = false;
 const makeKeyedMutex = () => {
-  const map = /* @__PURE__ */ new Map();
-  return {
-    async mutex(key, task) {
-      let entry = map.get(key);
-      if (!entry) {
-        entry = { mutex: new import_async_mutex.Mutex(), refCount: 0 };
-        map.set(key, entry);
-      }
-      entry.refCount++;
-      try {
-        return await entry.mutex.runExclusive(task);
-      } finally {
-        entry.refCount--;
-        if (entry.refCount === 0 && map.get(key) === entry) {
-          map.delete(key);
-        }
-      }
+  const tails = /* @__PURE__ */ new Map();
+  let exclusiveTail;
+  const runKeyed = async (key, task) => {
+    const previous = tails.get(key);
+    const gate = exclusiveTail;
+    let release;
+    const tail = new Promise((resolve) => {
+      release = resolve;
+    });
+    tails.set(key, tail);
+    try {
+      await previous;
+      await gate;
+      return await task();
+    } finally {
+      if (tails.get(key) === tail)
+        tails.delete(key);
+      release();
     }
+  };
+  const runExclusive = async (task) => {
+    const earlier = [...tails.values(), exclusiveTail];
+    let release;
+    const tail = new Promise((resolve) => {
+      release = resolve;
+    });
+    exclusiveTail = tail;
+    try {
+      await Promise.all(earlier);
+      return await task();
+    } finally {
+      if (exclusiveTail === tail)
+        exclusiveTail = void 0;
+      release();
+    }
+  };
+  return {
+    mutex(keyOrTask, task) {
+      if (typeof keyOrTask === "function") {
+        if (!warnedUnkeyed) {
+          warnedUnkeyed = true;
+          process.emitWarning("Calling a keyed mutex (sock.messageMutex, receiptMutex, appStatePatchMutex) without a key is deprecated. It now locks every key at once; pass a key, e.g. mutex(jid, task), or use exclusive(task) to wait for every key.", { type: "DeprecationWarning", code: "BAILEYS_UNKEYED_MUTEX" });
+        }
+        return runExclusive(keyOrTask);
+      }
+      return runKeyed(keyOrTask, task);
+    },
+    exclusive: runExclusive
   };
 };
 // Annotate the CommonJS export names for ESM import in node:

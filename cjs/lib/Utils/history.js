@@ -1,4 +1,3 @@
-"use strict";
 var __defProp = Object.defineProperty;
 var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
 var __getOwnPropNames = Object.getOwnPropertyNames;
@@ -24,10 +23,10 @@ __export(history_exports, {
   processHistoryMessage: () => processHistoryMessage
 });
 module.exports = __toCommonJS(history_exports);
+var import_protococktail = require("../../vendor/protococktail.cjs");
 var import_promises = require("stream/promises");
 var import_util = require("util");
 var import_zlib = require("zlib");
-var import_WAProto = require("../../WAProto/index.js");
 var import_Types = require("../Types/index.js");
 var import_WABinary = require("../WABinary/index.js");
 var import_generics = require("./generics.js");
@@ -47,14 +46,14 @@ const extractPnFromMessages = (messages) => {
   }
   return void 0;
 };
-const downloadHistory = async (msg, options) => {
-  const stream = await (0, import_messages_media.downloadContentFromMessage)(msg, "md-msg-hist", { options });
+const downloadHistory = async (msg, options, host) => {
+  const stream = await (0, import_messages_media.downloadContentFromMessage)(msg, "md-msg-hist", { options, host });
   const inflater = (0, import_zlib.createInflate)();
   const chunks = [];
   inflater.on("data", (chunk) => chunks.push(chunk));
   await (0, import_promises.pipeline)(stream, inflater);
   const buffer = Buffer.concat(chunks);
-  const syncData = import_WAProto.proto.HistorySync.decode(buffer);
+  const syncData = import_protococktail.proto.HistorySync.decode(buffer);
   return syncData;
 };
 const processHistoryMessage = (item, logger) => {
@@ -69,10 +68,10 @@ const processHistoryMessage = (item, logger) => {
     }
   }
   switch (item.syncType) {
-    case import_WAProto.proto.HistorySync.HistorySyncType.INITIAL_BOOTSTRAP:
-    case import_WAProto.proto.HistorySync.HistorySyncType.RECENT:
-    case import_WAProto.proto.HistorySync.HistorySyncType.FULL:
-    case import_WAProto.proto.HistorySync.HistorySyncType.ON_DEMAND:
+    case import_protococktail.proto.HistorySync.HistorySyncType.INITIAL_BOOTSTRAP:
+    case import_protococktail.proto.HistorySync.HistorySyncType.RECENT:
+    case import_protococktail.proto.HistorySync.HistorySyncType.FULL:
+    case import_protococktail.proto.HistorySync.HistorySyncType.ON_DEMAND:
       for (const chat of item.conversations) {
         contacts.push({
           id: chat.id,
@@ -115,7 +114,7 @@ const processHistoryMessage = (item, logger) => {
         chats.push(chat);
       }
       break;
-    case import_WAProto.proto.HistorySync.HistorySyncType.PUSH_NAME:
+    case import_protococktail.proto.HistorySync.HistorySyncType.PUSH_NAME:
       for (const c of item.pushnames) {
         contacts.push({ id: c.id, notify: c.pushname });
       }
@@ -131,12 +130,12 @@ const processHistoryMessage = (item, logger) => {
     progress: item.progress
   };
 };
-const downloadAndProcessHistorySyncNotification = async (msg, options, logger) => {
+const downloadAndProcessHistorySyncNotification = async (msg, options, logger, host) => {
   let historyMsg;
   if (msg.initialHistBootstrapInlinePayload) {
-    historyMsg = import_WAProto.proto.HistorySync.decode(await inflatePromise(msg.initialHistBootstrapInlinePayload));
+    historyMsg = import_protococktail.proto.HistorySync.decode(await inflatePromise(msg.initialHistBootstrapInlinePayload));
   } else {
-    historyMsg = await downloadHistory(msg, options);
+    historyMsg = await downloadHistory(msg, options, host);
   }
   return processHistoryMessage(historyMsg, logger);
 };

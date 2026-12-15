@@ -1,2 +1,1 @@
-"use strict";
-var import_WAProto = require("../../WAProto/index.js");
+var import_protococktail = require("../../vendor/protococktail.cjs");

@@ -1,4 +1,3 @@
-"use strict";
 var __create = Object.create;
 var __defProp = Object.defineProperty;
 var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
@@ -55,6 +54,7 @@ const makeEventBuffer = (logger) => {
   const ev = new import_events.default();
   const historyCache = /* @__PURE__ */ new Set();
   let data = makeBufferData();
+  let assignmentEvents = [];
   let isBuffering = false;
   let bufferTimeout = null;
   let flushPendingTimeout = null;
@@ -113,10 +113,14 @@ const makeEventBuffer = (logger) => {
       }
     }
     const consolidatedData = consolidateEvents(data);
+    const pendingAssignments = assignmentEvents;
+    assignmentEvents = [];
+    data = newData;
     if (Object.keys(consolidatedData).length) {
       ev.emit("event", consolidatedData);
     }
-    data = newData;
+    for (const update of pendingAssignments)
+      ev.emit("event", update);
     logger.trace({ conditionalChatUpdatesLeft }, "released buffered events");
     return true;
   }
@@ -147,6 +151,10 @@ const makeEventBuffer = (logger) => {
             data.messageUpserts = {};
           }
         }
+      }
+      if (isBuffering && (event === "agent.update" || event === "chat-assignment.update")) {
+        assignmentEvents.push({ [event]: evData });
+        return true;
       }
       if (isBuffering && BUFFERABLE_EVENT_SET.has(event)) {
         append(data, historyCache, event, evData, logger);
@@ -197,6 +205,7 @@ const makeEventBuffer = (logger) => {
         flushPendingTimeout = null;
       }
       historyCache.clear();
+      assignmentEvents = [];
       data = makeBufferData();
       isBuffering = false;
       bufferCount = 0;
@@ -264,7 +273,10 @@ function append(data, historyCache, event, eventData, logger) {
         }
       }
       data.historySets.empty = false;
-      data.historySets.syncType = eventData.syncType;
+      const isSyncChunk = eventData.syncType !== void 0 && eventData.syncType !== null;
+      if (isSyncChunk) {
+        data.historySets.syncType = eventData.syncType;
+      }
       if (eventData.pastParticipants?.length) {
         const merged = /* @__PURE__ */ new Map();
         const sigOf = (p) => `${p.userJid || ""}:${p.leaveTs || ""}:${p.leaveReason || ""}`;
@@ -290,9 +302,11 @@ function append(data, historyCache, event, eventData, logger) {
           ingest(entry);
         data.historySets.pastParticipants = [...merged.values()];
       }
-      data.historySets.progress = eventData.progress;
-      data.historySets.chunkOrder = eventData.chunkOrder;
-      data.historySets.peerDataRequestSessionId = eventData.peerDataRequestSessionId;
+      if (isSyncChunk) {
+        data.historySets.progress = eventData.progress;
+        data.historySets.chunkOrder = eventData.chunkOrder;
+        data.historySets.peerDataRequestSessionId = eventData.peerDataRequestSessionId;
+      }
       data.historySets.isLatest = eventData.isLatest || data.historySets.isLatest;
       break;
     case "chats.upsert":

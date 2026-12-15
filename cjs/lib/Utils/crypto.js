@@ -1,9 +1,6 @@
-"use strict";
-var __create = Object.create;
 var __defProp = Object.defineProperty;
 var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
 var __getOwnPropNames = Object.getOwnPropertyNames;
-var __getProtoOf = Object.getPrototypeOf;
 var __hasOwnProp = Object.prototype.hasOwnProperty;
 var __export = (target, all) => {
   for (var name in all)
@@ -17,14 +14,6 @@ var __copyProps = (to, from, except, desc) => {
   }
   return to;
 };
-var __toESM = (mod, isNodeMode, target) => (target = mod != null ? __create(__getProtoOf(mod)) : {}, __copyProps(
-  // If the importer is in node compatibility mode or this is not an ESM
-  // file that has been converted to a CommonJS file using a Babel-
-  // compatible transform (i.e. "__esModule" has not been set), then set
-  // "default" to the CommonJS "module.exports" for node compatibility.
-  isNodeMode || !mod || !mod.__esModule ? __defProp(target, "default", { value: mod, enumerable: true }) : target,
-  mod
-));
 var __toCommonJS = (mod) => __copyProps(__defProp({}, "__esModule", { value: true }), mod);
 var crypto_exports = {};
 __export(crypto_exports, {
@@ -39,22 +28,22 @@ __export(crypto_exports, {
   aesEncryptGCM: () => aesEncryptGCM,
   derivePairingCodeKey: () => derivePairingCodeKey,
   generateSignalPubKey: () => generateSignalPubKey,
-  hkdf: () => import_whatsapp_rust_bridge.hkdf,
+  hkdf: () => import_baileys_core2.hkdf,
   hmacSign: () => hmacSign,
-  md5: () => import_whatsapp_rust_bridge.md5,
+  md5: () => import_baileys_core2.md5,
   sha256: () => sha256,
   signedKeyPair: () => signedKeyPair
 });
 module.exports = __toCommonJS(crypto_exports);
+var import_baileys_core = require("baileys-core");
 var import_crypto = require("crypto");
-var curve = __toESM(require("libsignal/src/curve.js"));
 var import_Defaults = require("../Defaults/index.js");
-var import_whatsapp_rust_bridge = require("../../vendor/whatsapp-rust-bridge.cjs");
+var import_baileys_core2 = require("baileys-core");
 const { subtle } = globalThis.crypto;
 const generateSignalPubKey = (pubKey) => pubKey.length === 33 ? pubKey : Buffer.concat([import_Defaults.KEY_BUNDLE_TYPE, pubKey]);
 const Curve = {
   generateKeyPair: () => {
-    const { pubKey, privKey } = curve.generateKeyPair();
+    const { pubKey, privKey } = (0, import_baileys_core.generateKeyPair)();
     return {
       private: Buffer.from(privKey),
       // remove version byte
@@ -62,14 +51,13 @@ const Curve = {
     };
   },
   sharedKey: (privateKey, publicKey) => {
-    const shared = curve.calculateAgreement(generateSignalPubKey(publicKey), privateKey);
+    const shared = (0, import_baileys_core.calculateAgreement)(generateSignalPubKey(publicKey), privateKey);
     return Buffer.from(shared);
   },
-  sign: (privateKey, buf) => curve.calculateSignature(privateKey, buf),
+  sign: (privateKey, buf) => Buffer.from((0, import_baileys_core.calculateSignature)(privateKey, buf)),
   verify: (pubKey, message, signature) => {
     try {
-      curve.verifySignature(generateSignalPubKey(pubKey), message, signature);
-      return true;
+      return (0, import_baileys_core.verifySignature)(generateSignalPubKey(pubKey), message, signature);
     } catch (error) {
       return false;
     }

@@ -1,4 +1,3 @@
-"use strict";
 var __defProp = Object.defineProperty;
 var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
 var __getOwnPropNames = Object.getOwnPropertyNames;
@@ -19,11 +18,13 @@ var __toCommonJS = (mod) => __copyProps(__defProp({}, "__esModule", { value: tru
 var reporting_utils_exports = {};
 __export(reporting_utils_exports, {
   getMessageReportingToken: () => getMessageReportingToken,
+  getReportingTokenContent: () => getReportingTokenContent,
+  getReportingTokenKey: () => getReportingTokenKey,
   shouldIncludeReportingToken: () => shouldIncludeReportingToken
 });
 module.exports = __toCommonJS(reporting_utils_exports);
 var import_crypto = require("crypto");
-var import_WAProto = require("../../WAProto/index.js");
+var import_protococktail = require("../../vendor/protococktail.cjs");
 var import_crypto2 = require("./crypto.js");
 const reportingFields = [
   { f: 1 },
@@ -251,6 +252,11 @@ const encodeVarint = (value) => {
   parts.push(remaining);
   return Buffer.from(parts);
 };
+const getReportingTokenContent = (messageBytes) => {
+  const content = extractReportingTokenContent(Buffer.from(messageBytes), compiledReportingFields);
+  return content?.length ? content : null;
+};
+const getReportingTokenKey = (messageSecret, stanzaId, senderJid, remoteJid) => generateMsgSecretKey(ENC_SECRET_REPORT_TOKEN, stanzaId, senderJid, remoteJid, messageSecret);
 const getMessageReportingToken = async (msgProtobuf, message, key) => {
   const msgSecret = message.messageContextInfo?.messageSecret;
   if (!msgSecret || !key.id) {
@@ -279,5 +285,7 @@ const getMessageReportingToken = async (msgProtobuf, message, key) => {
 // Annotate the CommonJS export names for ESM import in node:
 0 && (module.exports = {
   getMessageReportingToken,
+  getReportingTokenContent,
+  getReportingTokenKey,
   shouldIncludeReportingToken
 });

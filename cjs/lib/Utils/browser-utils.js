@@ -1,4 +1,3 @@
-"use strict";
 var __defProp = Object.defineProperty;
 var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
 var __getOwnPropNames = Object.getOwnPropertyNames;
@@ -23,7 +22,7 @@ __export(browser_utils_exports, {
 });
 module.exports = __toCommonJS(browser_utils_exports);
 var import_os = require("os");
-var import_WAProto = require("../../WAProto/index.js");
+var import_protococktail = require("../../vendor/protococktail.cjs");
 const PLATFORM_MAP = {
   aix: "AIX",
   darwin: "Mac OS",
@@ -47,7 +46,7 @@ const Browsers = {
   appropriate: (browser) => [PLATFORM_MAP[(0, import_os.platform)()] || "Ubuntu", browser, (0, import_os.release)()]
 };
 const getPlatformId = (browser) => {
-  const platformType = import_WAProto.proto.DeviceProps.PlatformType[browser.toUpperCase()];
+  const platformType = import_protococktail.proto.DeviceProps.PlatformType[browser.toUpperCase()];
   return platformType ? platformType.toString() : "1";
 };
 // Annotate the CommonJS export names for ESM import in node:

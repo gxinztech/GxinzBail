@@ -1,9 +1,6 @@
-"use strict";
-var __create = Object.create;
 var __defProp = Object.defineProperty;
 var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
 var __getOwnPropNames = Object.getOwnPropertyNames;
-var __getProtoOf = Object.getPrototypeOf;
 var __hasOwnProp = Object.prototype.hasOwnProperty;
 var __export = (target, all) => {
   for (var name in all)
@@ -17,108 +14,96 @@ var __copyProps = (to, from, except, desc) => {
   }
   return to;
 };
-var __toESM = (mod, isNodeMode, target) => (target = mod != null ? __create(__getProtoOf(mod)) : {}, __copyProps(
-  // If the importer is in node compatibility mode or this is not an ESM
-  // file that has been converted to a CommonJS file using a Babel-
-  // compatible transform (i.e. "__esModule" has not been set), then set
-  // "default" to the CommonJS "module.exports" for node compatibility.
-  isNodeMode || !mod || !mod.__esModule ? __defProp(target, "default", { value: mod, enumerable: true }) : target,
-  mod
-));
 var __toCommonJS = (mod) => __copyProps(__defProp({}, "__esModule", { value: true }), mod);
 var pre_key_manager_exports = {};
 __export(pre_key_manager_exports, {
   PreKeyManager: () => PreKeyManager
 });
 module.exports = __toCommonJS(pre_key_manager_exports);
-var import_p_queue = __toESM(require("../../vendor/p-queue.cjs"));
 class PreKeyManager {
   constructor(store, logger) {
     this.store = store;
     this.logger = logger;
-    this.queues = /* @__PURE__ */ new Map();
   }
   /**
-   * Get or create a queue for a specific key type
-   */
-  getQueue(keyType) {
-    if (!this.queues.has(keyType)) {
-      this.queues.set(keyType, new import_p_queue.default({ concurrency: 1 }));
-    }
-    return this.queues.get(keyType);
-  }
-  /**
-   * Process pre-key operations (updates and deletions)
+   * In-transaction processing: apply updates to the in-memory cache &
+   * mutation set, and route deletions through {@link processDeletions}.
+   * Caller holds the outer transaction lock.
    */
   async processOperations(data, keyType, transactionCache, mutations, isInTransaction) {
     const keyData = data[keyType];
     if (!keyData)
       return;
-    return this.getQueue(keyType).add(async () => {
-      transactionCache[keyType] = transactionCache[keyType] || {};
-      mutations[keyType] = mutations[keyType] || {};
-      const deletions = [];
-      const updates = {};
-      for (const keyId in keyData) {
-        if (keyData[keyId] === null) {
-          deletions.push(keyId);
-        } else {
-          updates[keyId] = keyData[keyId];
-        }
+    const cacheBucket = transactionCache[keyType] ?? {};
+    const mutationsBucket = mutations[keyType] ?? {};
+    transactionCache[keyType] = cacheBucket;
+    mutations[keyType] = mutationsBucket;
+    const deletions = [];
+    const updates = {};
+    for (const keyId in keyData) {
+      const value = keyData[keyId];
+      if (value === null) {
+        deletions.push(keyId);
+      } else if (value !== void 0) {
+        updates[keyId] = value;
       }
-      if (Object.keys(updates).length > 0) {
-        Object.assign(transactionCache[keyType], updates);
-        Object.assign(mutations[keyType], updates);
-      }
-      if (deletions.length > 0) {
-        await this.processDeletions(keyType, deletions, transactionCache, mutations, isInTransaction);
-      }
-    });
+    }
+    if (Object.keys(updates).length > 0) {
+      Object.assign(cacheBucket, updates);
+      Object.assign(mutationsBucket, updates);
+    }
+    if (deletions.length > 0) {
+      await this.processDeletions(keyType, deletions, transactionCache, mutations, isInTransaction);
+    }
   }
   /**
-   * Process deletions with validation
+   * Non-transactional pre-deletion validation: drop deletions from `data`
+   * whose targets don't exist in the store. Mutates `data` in place. The
+   * caller is expected to hold a lock that spans this validation read *and*
+   * the subsequent durable write — otherwise a concurrent writer can flip
+   * the existence state between our read and the caller's write (H2).
    */
+  async validateDeletions(data, keyType) {
+    const keyData = data[keyType];
+    if (!keyData)
+      return;
+    const deletionIds = Object.keys(keyData).filter((id) => keyData[id] === null);
+    if (deletionIds.length === 0)
+      return;
+    const existingKeys = await this.store.get(keyType, deletionIds);
+    for (const keyId of deletionIds) {
+      if (!existingKeys[keyId]) {
+        this.logger.warn({ keyType, keyId }, "skipping deletion of non-existent record");
+        delete data[keyType][keyId];
+      }
+    }
+  }
   async processDeletions(keyType, ids, transactionCache, mutations, isInTransaction) {
+    const cacheBucket = transactionCache[keyType];
+    const mutationsBucket = mutations[keyType];
     if (isInTransaction) {
       for (const keyId of ids) {
-        if (transactionCache[keyType]?.[keyId]) {
-          transactionCache[keyType][keyId] = null;
-          mutations[keyType][keyId] = null;
+        if (cacheBucket?.[keyId]) {
+          cacheBucket[keyId] = null;
+          if (mutationsBucket)
+            mutationsBucket[keyId] = null;
         } else {
-          this.logger.warn(`Skipping deletion of non-existent ${keyType} in transaction: ${keyId}`);
+          this.logger.warn({ keyType, keyId }, "skipping deletion of non-existent record (in transaction)");
         }
       }
     } else {
       const existingKeys = await this.store.get(keyType, ids);
       for (const keyId of ids) {
         if (existingKeys[keyId]) {
-          transactionCache[keyType][keyId] = null;
-          mutations[keyType][keyId] = null;
+          if (cacheBucket)
+            cacheBucket[keyId] = null;
+          if (mutationsBucket)
+            mutationsBucket[keyId] = null;
         } else {
-          this.logger.warn(`Skipping deletion of non-existent ${keyType}: ${keyId}`);
+          this.logger.warn({ keyType, keyId }, "skipping deletion of non-existent record");
         }
       }
     }
-  }
-  /**
-   * Validate and process pre-key deletions outside transactions
-   */
-  async validateDeletions(data, keyType) {
-    const keyData = data[keyType];
-    if (!keyData)
-      return;
-    return this.getQueue(keyType).add(async () => {
-      const deletionIds = Object.keys(keyData).filter((id) => keyData[id] === null);
-      if (deletionIds.length === 0)
-        return;
-      const existingKeys = await this.store.get(keyType, deletionIds);
-      for (const keyId of deletionIds) {
-        if (!existingKeys[keyId]) {
-          this.logger.warn(`Skipping deletion of non-existent ${keyType}: ${keyId}`);
-          delete data[keyType][keyId];
-        }
-      }
-    });
   }
 }
 // Annotate the CommonJS export names for ESM import in node:

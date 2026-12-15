@@ -1,4 +1,3 @@
-"use strict";
 var __defProp = Object.defineProperty;
 var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
 var __getOwnPropNames = Object.getOwnPropertyNames;
@@ -42,8 +41,10 @@ class USyncBotProfileProtocol {
     };
   }
   parser(node) {
-    const botNode = (0, import_WABinary.getBinaryNodeChild)(node, "bot");
-    const profile = (0, import_WABinary.getBinaryNodeChild)(botNode, "profile");
+    const profile = (0, import_WABinary.getBinaryNodeChild)(node, "profile");
+    if (!profile) {
+      return null;
+    }
     const commandsNode = (0, import_WABinary.getBinaryNodeChild)(profile, "commands");
     const promptsNode = (0, import_WABinary.getBinaryNodeChild)(profile, "prompts");
     const commands = [];

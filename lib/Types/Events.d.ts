@@ -1,6 +1,7 @@
 import type { Boom } from '@hapi/boom';
-import { proto } from '../../WAProto/index.js';
+import { proto } from 'protococktail';
 import type { AuthenticationCreds, LIDMapping } from './Auth.js';
+import type { BusinessAgentUpdate, ChatAssignmentUpdate } from './BusinessAgent.js';
 import type { WACallEvent } from './Call.js';
 import type { Chat, ChatUpdate, PresenceData } from './Chat.js';
 import type { Contact } from './Contact.js';
@@ -9,7 +10,11 @@ import type { Label } from './Label.js';
 import type { LabelAssociation } from './LabelAssociation.js';
 import type { MessageUpsertType, MessageUserReceiptUpdate, WAMessage, WAMessageKey, WAMessageUpdate } from './Message.js';
 import type { ConnectionState, NewChatMessageCapInfo } from './State.js';
-export type BaileysEventMap = {
+export type BusinessEventMap = {
+    'agent.update': BusinessAgentUpdate;
+    'chat-assignment.update': ChatAssignmentUpdate;
+};
+export type BaileysEventMap = BusinessEventMap & {
     /** connection state has been updated -- WS closed, opened, connecting etc. */
     'connection.update': Partial<ConnectionState>;
     /** credentials updated -- some metadata, keys or something */
@@ -111,6 +116,7 @@ export type BaileysEventMap = {
         groupId: string;
         participant: string;
         participantAlt?: string;
+        /** the new tag; an empty string when the member removed their tag */
         label: string;
         messageTimestamp?: number;
     };
@@ -247,10 +253,16 @@ export type BufferedEventData = {
     };
 };
 export type BaileysEvent = keyof BaileysEventMap;
-export interface BaileysEventEmitter {
-    on<T extends keyof BaileysEventMap>(event: T, listener: (arg: BaileysEventMap[T]) => void): void;
-    off<T extends keyof BaileysEventMap>(event: T, listener: (arg: BaileysEventMap[T]) => void): void;
-    removeAllListeners<T extends keyof BaileysEventMap>(event: T): void;
-    emit<T extends keyof BaileysEventMap>(event: T, arg: BaileysEventMap[T]): boolean;
+export interface BaileysEventEmitter<EventMap = BaileysEventMap> {
+    on<T extends keyof EventMap>(event: T, listener: (arg: EventMap[T]) => void): void;
+    off<T extends keyof EventMap>(event: T, listener: (arg: EventMap[T]) => void): void;
+    removeAllListeners<T extends keyof EventMap>(event: T): void;
+    emit<T extends keyof EventMap>(event: T, arg: EventMap[T]): boolean;
 }
-//# sourceMappingURL=Events.d.ts.map
+/**
+ * Events that helpers taking an emitter can rely on. Code written for an earlier release
+ * may pass an emitter typed without the business events.
+ */
+export type CoreEventMap = Omit<BaileysEventMap, keyof BusinessEventMap>;
+/** The part of an emitter that helpers which only send events need */
+export type CoreEventSink = Pick<BaileysEventEmitter<CoreEventMap>, 'emit'>;

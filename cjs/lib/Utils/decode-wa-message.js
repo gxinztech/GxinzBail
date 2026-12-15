@@ -1,4 +1,3 @@
-"use strict";
 var __defProp = Object.defineProperty;
 var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
 var __getOwnPropNames = Object.getOwnPropertyNames;
@@ -24,16 +23,22 @@ __export(decode_wa_message_exports, {
   NACK_REASONS: () => NACK_REASONS,
   NO_MESSAGE_FOUND_ERROR_TEXT: () => NO_MESSAGE_FOUND_ERROR_TEXT,
   SERVER_ERROR_CODES: () => SERVER_ERROR_CODES,
+  UNSUPPORTED_STATUS_SESSION_ERROR_TEXT: () => UNSUPPORTED_STATUS_SESSION_ERROR_TEXT,
   decodeMessageNode: () => decodeMessageNode,
   decryptMessageNode: () => decryptMessageNode,
   extractAddressingContext: () => extractAddressingContext,
-  getDecryptionJid: () => getDecryptionJid
+  getDecryptionJid: () => getDecryptionJid,
+  getStatusSessionScope: () => getStatusSessionScope,
+  unwrapDeviceSentMessage: () => unwrapDeviceSentMessage
 });
 module.exports = __toCommonJS(decode_wa_message_exports);
 var import_boom = require("@hapi/boom");
-var import_WAProto = require("../../WAProto/index.js");
+var import_libsignal = require("libsignal");
+var import_protococktail = require("../../vendor/protococktail.cjs");
 var import_WABinary = require("../WABinary/index.js");
 var import_generics = require("./generics.js");
+var import_group_status = require("./group-status.js");
+var import_message_retry_manager = require("./message-retry-manager.js");
 const getDecryptionJid = async (sender, repository) => {
   if ((0, import_WABinary.isLidUser)(sender) || (0, import_WABinary.isHostedLidUser)(sender)) {
     return sender;
@@ -105,6 +110,26 @@ const extractAddressingContext = (stanza) => {
     recipientAlt
   };
 };
+const unwrapDeviceSentMessage = (msg) => {
+  const inner = msg.deviceSentMessage?.message;
+  if (!inner) {
+    return msg;
+  }
+  const outerContext = msg.messageContextInfo;
+  if (!outerContext) {
+    return inner;
+  }
+  const innerContext = inner.messageContextInfo;
+  const context = {
+    ...outerContext,
+    ...Object.fromEntries(Object.entries(innerContext ?? {}).filter(([, value]) => value !== null && value !== void 0))
+  };
+  if (!innerContext?.threadId?.length && outerContext.threadId?.length) {
+    context.threadId = outerContext.threadId;
+  }
+  inner.messageContextInfo = context;
+  return inner;
+};
 function decodeMessageNode(stanza, meId, meLid) {
   let msgType;
   let chatId;
@@ -123,7 +148,7 @@ function decodeMessageNode(stanza, meId, meLid) {
   const addressingContext = extractAddressingContext(stanza);
   const isMe = (jid) => (0, import_WABinary.areJidsSameUser)(jid, meId);
   const isMeLid = (jid) => (0, import_WABinary.areJidsSameUser)(jid, meLid);
-  if ((0, import_WABinary.isPnUser)(from) || (0, import_WABinary.isLidUser)(from) || (0, import_WABinary.isHostedLidUser)(from) || (0, import_WABinary.isHostedPnUser)(from)) {
+  if ((0, import_WABinary.isPnUser)(from) || (0, import_WABinary.isLidUser)(from) || (0, import_WABinary.isHostedLidUser)(from) || (0, import_WABinary.isHostedPnUser)(from) || (0, import_WABinary.isJidMetaAI)(from)) {
     if (recipient && !(0, import_WABinary.isJidMetaAI)(recipient)) {
       if (!isMe(from) && !isMeLid(from)) {
         throw new import_boom.Boom("receipient present, but msg not from me", { data: stanza });
@@ -154,7 +179,7 @@ function decodeMessageNode(stanza, meId, meLid) {
     if (!participant) {
       throw new import_boom.Boom("No participant in group message");
     }
-    const isParticipantMe = isMe(participant);
+    const isParticipantMe = isMe(participant) || isMeLid(participant);
     if ((0, import_WABinary.isJidStatusBroadcast)(from)) {
       msgType = isParticipantMe ? "direct_peer_status" : "other_status";
     } else {
@@ -176,12 +201,12 @@ function decodeMessageNode(stanza, meId, meLid) {
   const pushname = stanza?.attrs?.notify;
   const key = {
     remoteJid: chatId,
-    remoteJidAlt: !(0, import_WABinary.isJidGroup)(chatId) ? addressingContext.senderAlt : void 0,
+    remoteJidAlt: !(0, import_WABinary.isJidGroup)(chatId) && !(0, import_WABinary.isJidBroadcast)(chatId) ? addressingContext.senderAlt : void 0,
     remoteJidUsername: !(0, import_WABinary.isJidGroup)(chatId) ? stanza.attrs.peer_recipient_username || stanza.attrs.recipient_username : void 0,
     fromMe,
     id: msgId,
     participant,
-    participantAlt: (0, import_WABinary.isJidGroup)(chatId) ? addressingContext.senderAlt : void 0,
+    participantAlt: (0, import_WABinary.isJidGroup)(chatId) || (0, import_WABinary.isJidBroadcast)(chatId) ? addressingContext.senderAlt : void 0,
     participantUsername: stanza.attrs.participant ? stanza.attrs.participant_username : void 0,
     addressingMode: addressingContext.addressingMode,
     ...msgType === "newsletter" && stanza.attrs.server_id ? { server_id: stanza.attrs.server_id } : {}
@@ -191,30 +216,43 @@ function decodeMessageNode(stanza, meId, meLid) {
     category: stanza.attrs.category,
     messageTimestamp: +stanza.attrs.t,
     pushName: pushname,
+    statusKind: (0, import_WABinary.isJidStatusBroadcast)(from) ? "personal" : stanza.tag === "status" ? (0, import_WABinary.isJidGroup)(from) ? "group" : (0, import_WABinary.isJidNewsletter)(from) ? "channel" : void 0 : void 0,
     broadcast: (0, import_WABinary.isJidBroadcast)(from)
   };
+  if ((0, import_group_status.isGroupStatusStanza)(stanza)) {
+    fullMessage.isGroupStatus = true;
+  }
   if (key.fromMe) {
-    fullMessage.status = import_WAProto.proto.WebMessageInfo.Status.SERVER_ACK;
+    fullMessage.status = import_protococktail.proto.WebMessageInfo.Status.SERVER_ACK;
   }
   return {
     fullMessage,
     author,
-    sender: msgType === "chat" ? author : chatId
+    sender: msgType === "chat" ? author : chatId,
+    msgType
   };
 }
-const decryptMessageNode = (stanza, meId, meLid, repository, logger) => {
-  const { fullMessage, author, sender } = decodeMessageNode(stanza, meId, meLid);
+const UNSUPPORTED_STATUS_SESSION_ERROR_TEXT = "Signal repository does not support status sessions";
+function assertStatusSessionSupport(repository, scope) {
+  if (scope && !repository.supportsStatusSessions)
+    throw new Error(UNSUPPORTED_STATUS_SESSION_ERROR_TEXT);
+}
+const decryptMessageNode = (stanza, meId, meLid, repository, logger, statusSessionMode = 1) => {
+  const { fullMessage, author, sender, msgType } = decodeMessageNode(stanza, meId, meLid);
+  let firstFailure;
   return {
     fullMessage,
     category: stanza.attrs.category,
     author,
+    /** After `decrypt()`: the reason to put in a retry receipt, when it failed with one WA Web reports. */
+    getRetryReason: () => firstFailure?.reason,
     async decrypt() {
       let decryptables = 0;
       if (Array.isArray(stanza.content)) {
         for (const { tag, attrs, content } of stanza.content) {
           if (tag === "verified_name" && content instanceof Uint8Array) {
-            const cert = import_WAProto.proto.VerifiedNameCertificate.decode(content);
-            const details = import_WAProto.proto.VerifiedNameCertificate.Details.decode(cert.details);
+            const cert = import_protococktail.proto.VerifiedNameCertificate.decode(content);
+            const details = import_protococktail.proto.VerifiedNameCertificate.Details.decode(cert.details);
             fullMessage.verifiedBizName = details.verifiedName;
           }
           if (tag === "unavailable" && attrs.type === "view_once") {
@@ -227,6 +265,9 @@ const decryptMessageNode = (stanza, meId, meLid, repository, logger) => {
             continue;
           }
           if (!(content instanceof Uint8Array)) {
+            continue;
+          }
+          if (tag === "enc" && attrs.type === "skmsg" && attrs.mediatype === "group_history" && !content.length) {
             continue;
           }
           decryptables += 1;
@@ -247,10 +288,12 @@ const decryptMessageNode = (stanza, meId, meLid, repository, logger) => {
                 break;
               case "pkmsg":
               case "msg":
+                assertStatusSessionSupport(repository, getStatusSessionScope(stanza, statusSessionMode));
                 msgBuffer = await repository.decryptMessage({
                   jid: decryptionJid,
                   type: e2eType,
-                  ciphertext: content
+                  ciphertext: content,
+                  sessionScope: getStatusSessionScope(stanza, statusSessionMode)
                 });
                 break;
               case "plaintext":
@@ -259,8 +302,11 @@ const decryptMessageNode = (stanza, meId, meLid, repository, logger) => {
               default:
                 throw new Error(`Unknown e2e type: ${e2eType}`);
             }
-            let msg = import_WAProto.proto.Message.decode(e2eType !== "plaintext" ? (0, import_generics.unpadRandomMax16)(msgBuffer) : msgBuffer);
-            msg = msg.deviceSentMessage?.message || msg;
+            let msg = import_protococktail.proto.Message.decode(e2eType !== "plaintext" ? (0, import_generics.unpadRandomMax16)(msgBuffer) : msgBuffer);
+            msg = unwrapDeviceSentMessage(msg);
+            if (msg.groupStatusMessageV2?.message && (0, import_WABinary.isJidGroup)(fullMessage.key.remoteJid ?? void 0)) {
+              fullMessage.statusKind = "group";
+            }
             if (msg.senderKeyDistributionMessage) {
               try {
                 await repository.processSenderKeyDistributionMessage({
@@ -286,13 +332,21 @@ const decryptMessageNode = (stanza, meId, meLid, repository, logger) => {
               isSessionRecordError: isSessionRecordError(err)
             };
             logger.error(errorContext, "failed to decrypt message");
-            fullMessage.messageStubType = import_WAProto.proto.WebMessageInfo.StubType.CIPHERTEXT;
-            fullMessage.messageStubParameters = [err.message.toString()];
+            fullMessage.messageStubType = import_protococktail.proto.WebMessageInfo.StubType.CIPHERTEXT;
+            const errorMessage = safeGetErrorMessage(err);
+            fullMessage.messageStubParameters = [errorMessage];
+            if (errorMessage !== MISSING_KEYS_ERROR_TEXT)
+              firstFailure ?? (firstFailure = { reason: toRetryReason(err) });
+            if (errorMessage === UNSUPPORTED_STATUS_SESSION_ERROR_TEXT)
+              return;
           }
         }
       }
+      if (msgType === "group" && (0, import_group_status.hasGroupStatusWrapper)(fullMessage.message)) {
+        fullMessage.isGroupStatus = true;
+      }
       if (!decryptables && !fullMessage.key?.isViewOnce) {
-        fullMessage.messageStubType = import_WAProto.proto.WebMessageInfo.StubType.CIPHERTEXT;
+        fullMessage.messageStubType = import_protococktail.proto.WebMessageInfo.StubType.CIPHERTEXT;
         fullMessage.messageStubParameters = [NO_MESSAGE_FOUND_ERROR_TEXT];
       }
     }
@@ -302,6 +356,36 @@ function isSessionRecordError(error) {
   const errorMessage = error?.message || error?.toString() || "";
   return DECRYPTION_RETRY_CONFIG.sessionRecordErrors.some((errorPattern) => errorMessage.includes(errorPattern));
 }
+function toRetryReason(error) {
+  if ((0, import_libsignal.isSignalError)(error, "NO_SESSION"))
+    return import_message_retry_manager.RetryReason.SignalErrorNoSession;
+  if ((0, import_libsignal.isSignalError)(error, "INVALID_KEY"))
+    return import_message_retry_manager.RetryReason.SignalErrorInvalidKey;
+  if ((0, import_libsignal.isSignalError)(error, "INVALID_MESSAGE")) {
+    if (/BadMac|authentication failed/.test(error.message))
+      return import_message_retry_manager.RetryReason.SignalErrorBadMac;
+    if (error.message.includes("exceeds future limit"))
+      return import_message_retry_manager.RetryReason.SignalErrorFutureMessage;
+    return import_message_retry_manager.RetryReason.SignalErrorInvalidMessage;
+  }
+}
+function getStatusSessionScope(stanza, mode = 1) {
+  const from = stanza.attrs.from;
+  if (!from)
+    return void 0;
+  const scope = (0, import_WABinary.getBinaryNodeChild)(stanza, "meta")?.attrs.session_scope;
+  const statusContext = (0, import_WABinary.isJidStatusBroadcast)(from) || stanza.tag === "status" && (0, import_WABinary.isJidGroup)(from) && scope === "status";
+  return statusContext && (mode === 3 || mode !== 0 && scope === "status") ? "status" : void 0;
+}
+function safeGetErrorMessage(error) {
+  if (error instanceof Error) {
+    return error.message;
+  }
+  if (typeof error === "object" && error !== null && "message" in error) {
+    return String(error.message);
+  }
+  return String(error);
+}
 // Annotate the CommonJS export names for ESM import in node:
 0 && (module.exports = {
   ACCOUNT_RESTRICTED_TEXT,
@@ -310,8 +394,11 @@ function isSessionRecordError(error) {
   NACK_REASONS,
   NO_MESSAGE_FOUND_ERROR_TEXT,
   SERVER_ERROR_CODES,
+  UNSUPPORTED_STATUS_SESSION_ERROR_TEXT,
   decodeMessageNode,
   decryptMessageNode,
   extractAddressingContext,
-  getDecryptionJid
+  getDecryptionJid,
+  getStatusSessionScope,
+  unwrapDeviceSentMessage
 });

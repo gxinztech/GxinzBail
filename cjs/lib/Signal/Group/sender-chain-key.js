@@ -1,4 +1,3 @@
-"use strict";
 var __defProp = Object.defineProperty;
 var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
 var __getOwnPropNames = Object.getOwnPropertyNames;
@@ -21,7 +20,7 @@ __export(sender_chain_key_exports, {
   SenderChainKey: () => SenderChainKey
 });
 module.exports = __toCommonJS(sender_chain_key_exports);
-var import_crypto = require("libsignal/src/crypto.js");
+var import_legacy_crypto = require("./legacy-crypto.js");
 var import_sender_message_key = require("./sender-message-key.js");
 class SenderChainKey {
   constructor(iteration, chainKey) {
@@ -43,7 +42,7 @@ class SenderChainKey {
     return this.chainKey;
   }
   getDerivative(seed, key) {
-    return (0, import_crypto.calculateMAC)(key, seed);
+    return (0, import_legacy_crypto.calculateMAC)(key, seed);
   }
 }
 // Annotate the CommonJS export names for ESM import in node:

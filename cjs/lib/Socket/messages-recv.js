@@ -1,4 +1,3 @@
-"use strict";
 var __create = Object.create;
 var __defProp = Object.defineProperty;
 var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
@@ -34,12 +33,14 @@ module.exports = __toCommonJS(messages_recv_exports);
 var import_node_cache = __toESM(require("@cacheable/node-cache"));
 var import_boom = require("@hapi/boom");
 var import_crypto = require("crypto");
-var import_long = __toESM(require("long"));
-var import_WAProto = require("../../WAProto/index.js");
+var import_lru_cache = require("lru-cache");
+var import_protococktail = require("../../vendor/protococktail.cjs");
 var import_Defaults = require("../Defaults/index.js");
 var import_Types = require("../Types/index.js");
 var import_Utils = require("../Utils/index.js");
-var import_make_mutex = require("../Utils/make-mutex.js");
+var import_group_history = require("../Utils/group-history.js");
+var import_interactive_messages = require("../Utils/interactive-messages.js");
+var import_lock_manager = require("../Utils/lock-manager.js");
 var import_offline_node_processor = require("../Utils/offline-node-processor.js");
 var import_stanza_ack = require("../Utils/stanza-ack.js");
 var import_tc_token_utils = require("../Utils/tc-token-utils.js");
@@ -52,10 +53,119 @@ function isValidEnforcementType(value) {
 }
 const makeMessagesRecvSocket = (config) => {
   const { logger, retryRequestDelayMs, maxMsgRetryCount, getMessage, shouldIgnoreJid, enableAutoSessionRecreation } = config;
-  const sock = (0, import_messages_send.makeMessagesSocket)(config);
-  const { userDevicesCache, devicesMutex, ev, authState, ws, messageMutex, notificationMutex, receiptMutex, signalRepository, query, upsertMessage, resyncAppState, onUnexpectedError, assertSessions, sendNode, relayMessage, sendReceipt, uploadPreKeys, sendPeerDataOperationMessage, messageRetryManager, registerSocketEndHandler, issuePrivacyTokens, fetchAccountReachoutTimelock, placeholderResendCache } = sock;
+  const pendingMessageAcks = /* @__PURE__ */ new Map();
+  const newsletterServerIds = new import_lru_cache.LRUCache({ max: 1024 });
+  const sock = (0, import_messages_send.makeMessagesSocket)(config, pendingMessageAcks, newsletterServerIds);
+  const { userDevicesCache, devicesMutex, ev, authState, ws, messageMutex, notificationMutex, receiptMutex, signalRepository, query, upsertMessage, resyncAppState, onUnexpectedError, assertSessions, sendNode, relayMessage, resetGroupSenderKeyMemory, sendReceipt, uploadPreKeys, sendPeerDataOperationMessage, messageRetryManager, registerSocketEndHandler, registerConnectionEndHandler, issuePrivacyTokens, fetchAccountReachoutTimelock, placeholderResendCache, messageSecretStore, getMediaHost } = sock;
+  const importedGroupHistoryBundles = new import_lru_cache.LRUCache({ max: 256 });
+  const importGroupHistoryBundle = async (message) => {
+    const bundle = (0, import_Utils.normalizeMessageContent)(message.message)?.messageHistoryBundle;
+    if (!bundle) {
+      throw new import_boom.Boom("message is not a group history bundle", { statusCode: 400 });
+    }
+    const groupJid = message.key.remoteJid;
+    if (!groupJid || !(0, import_WABinary.isJidGroup)(groupJid) || message.key.fromMe) {
+      throw new import_boom.Boom("only bundles received from others in a group can be imported", { statusCode: 400 });
+    }
+    const { id: meId, lid: meLid } = authState.creds.me;
+    if (!(0, import_group_history.isGroupHistoryReceiver)(bundle.messageHistoryMetadata, [meId, meLid])) {
+      throw new import_boom.Boom("this bundle is not addressed to me", { statusCode: 403 });
+    }
+    const sentAt = (0, import_Utils.toNumber)(message.messageTimestamp);
+    if (!(sentAt > 0) || sentAt + import_group_history.GROUP_HISTORY_BUNDLE_TIME_LIMIT_SECONDS < (0, import_Utils.unixTimestampSeconds)()) {
+      throw new import_boom.Boom("group history bundle expired", { statusCode: 410 });
+    }
+    const history = await (0, import_group_history.downloadGroupHistoryBundle)(bundle, { host: getMediaHost(), options: config.options });
+    const messages = (0, import_group_history.processGroupHistoryBundle)(message, history, { meId, meLid });
+    messageSecretStore.rememberMessages(messages);
+    logger.info({ bundle: message.key.id, group: groupJid, count: messages.length }, "imported group history bundle");
+    if (messages.length) {
+      ev.emit("messaging-history.set", { chats: [], contacts: [], messages });
+    }
+    return messages;
+  };
+  const maybeAutoImportGroupHistory = (msg) => {
+    const bundle = (0, import_Utils.normalizeMessageContent)(msg.message)?.messageHistoryBundle;
+    const bundleId = msg.key.id;
+    if (!config.autoImportGroupHistory || !bundle || msg.key.fromMe || !bundleId) {
+      return;
+    }
+    const { id: meId, lid: meLid } = authState.creds.me;
+    if (!(0, import_group_history.isGroupHistoryReceiver)(bundle.messageHistoryMetadata, [meId, meLid])) {
+      return;
+    }
+    const dedupeKey = `${msg.key.remoteJid}:${bundleId}`;
+    if (importedGroupHistoryBundles.has(dedupeKey)) {
+      return;
+    }
+    const attempt = Symbol(dedupeKey);
+    importedGroupHistoryBundles.set(dedupeKey, attempt);
+    (0, import_Utils.runDetached)(async () => {
+      try {
+        await importGroupHistoryBundle(msg);
+      } catch (err) {
+        if (importedGroupHistoryBundles.peek(dedupeKey) === attempt) {
+          importedGroupHistoryBundles.delete(dedupeKey);
+        }
+        throw err;
+      }
+    }, logger, { op: "autoImportGroupHistory", msgId: bundleId });
+  };
   const getLIDForPN = signalRepository.lidMapping.getLIDForPN.bind(signalRepository.lidMapping);
-  const retryMutex = (0, import_make_mutex.makeMutex)();
+  const lidMigrationLocks = (0, import_lock_manager.makeLockManager)();
+  const callLocks = (0, import_lock_manager.makeLockManager)();
+  let callStanzaHandler;
+  const setCallStanzaHandler = (handler) => {
+    callStanzaHandler = handler;
+  };
+  const callHandlerAcks = /* @__PURE__ */ new WeakMap();
+  const runCallStanzaHandler = (node) => {
+    const handler = callStanzaHandler;
+    if (!handler) {
+      return void 0;
+    }
+    const handled = (decision) => !!decision && typeof decision === "object" && decision.ack === "handled";
+    const failed = (err) => {
+      logger.error({ err, node: (0, import_WABinary.binaryNodeToString)(node) }, "call stanza handler failed");
+      return false;
+    };
+    try {
+      return Promise.resolve(handler(node)).then(handled, failed);
+    } catch (err) {
+      return Promise.resolve(failed(err));
+    }
+  };
+  const retryLocks = (0, import_lock_manager.makeLockManager)();
+  const retryLockRef = (msgId, participant) => ({
+    namespace: "msg-retry",
+    id: `${msgId}:${participant}`
+  });
+  const placeholderResendLocks = (0, import_lock_manager.makeLockManager)();
+  const incrementRetryAndGet = async (msgId, participant) => {
+    return retryLocks.withLock(retryLockRef(msgId, participant), async () => {
+      const key = `${msgId}:${participant}`;
+      const next = (await msgRetryCache.get(key) ?? 0) + 1;
+      await msgRetryCache.set(key, next);
+      return next;
+    });
+  };
+  const attemptRetryRequest = async (node, statusSessionMode, statusKind, retryReason) => {
+    try {
+      if (!ws.isOpen) {
+        logger.debug({ node }, "Connection closed, skipping retry");
+        return false;
+      }
+      const encNode = (0, import_WABinary.getBinaryNodeChild)(node, "enc");
+      const sent = await sendRetryReceipt(node, !encNode, statusSessionMode, statusKind, retryReason);
+      if (retryRequestDelayMs) {
+        await (0, import_Utils.delay)(retryRequestDelayMs);
+      }
+      return sent;
+    } catch (err) {
+      logger.error({ err }, "Failed to send retry");
+      return false;
+    }
+  };
   const msgRetryCache = config.msgRetryCounterCache || new import_node_cache.default({
     stdTTL: import_Defaults.DEFAULT_CACHE_TTLS.MSG_RETRY,
     // 1 hour
@@ -67,6 +177,7 @@ const makeMessagesRecvSocket = (config) => {
     useClones: false
   });
   const identityAssertDebounce = new import_node_cache.default({ stdTTL: 5, useClones: false });
+  const inFlightIdentityRefreshes = /* @__PURE__ */ new Set();
   let sendActiveReceipts = false;
   const fetchMessageHistory = async (count, oldestMsgKey, oldestMsgTimestamp) => {
     if (!authState.creds.me?.id) {
@@ -80,7 +191,7 @@ const makeMessagesRecvSocket = (config) => {
         oldestMsgTimestampMs: oldestMsgTimestamp,
         onDemandMsgCount: count
       },
-      peerDataOperationRequestType: import_WAProto.proto.Message.PeerDataOperationRequestType.HISTORY_SYNC_ON_DEMAND
+      peerDataOperationRequestType: import_protococktail.proto.Message.PeerDataOperationRequestType.HISTORY_SYNC_ON_DEMAND
     };
     return sendPeerDataOperationMessage(pdoMessage);
   };
@@ -88,29 +199,47 @@ const makeMessagesRecvSocket = (config) => {
     if (!authState.creds.me?.id) {
       throw new import_boom.Boom("Not authenticated");
     }
-    if (await placeholderResendCache.get(messageKey?.id)) {
-      logger.debug({ messageKey }, "already requested resend");
+    if (!messageKey.id) {
+      logger.warn({ messageKey }, "requestPlaceholderResend called with undefined message id");
       return;
-    } else {
-      await placeholderResendCache.set(messageKey?.id, msgData || true);
     }
+    const resendId = messageKey.id;
+    const alreadyHandled = await placeholderResendLocks.withLock({ namespace: "placeholder-resend", id: resendId }, async () => {
+      if (await placeholderResendCache.get(resendId)) {
+        logger.debug({ messageKey }, "already requested resend");
+        return true;
+      }
+      const cachedMetadata = msgData?.key ? { ...msgData, key: { ...msgData.key } } : msgData;
+      if (cachedMetadata?.key) {
+        (0, import_Utils.cleanMessage)({ key: cachedMetadata.key }, authState.creds.me.id, authState.creds.me.lid || "");
+      }
+      await placeholderResendCache.set(resendId, cachedMetadata || true);
+      return false;
+    });
+    if (alreadyHandled)
+      return;
     await (0, import_Utils.delay)(2e3);
-    if (!await placeholderResendCache.get(messageKey?.id)) {
+    if (!await placeholderResendCache.get(resendId)) {
       logger.debug({ messageKey }, "message received while resend requested");
       return "RESOLVED";
     }
+    const { remoteJid, fromMe, participant } = messageKey;
+    const phoneKey = { remoteJid, fromMe, id: resendId, participant };
+    (0, import_Utils.cleanMessage)({ key: phoneKey }, authState.creds.me.id, authState.creds.me.lid || "");
+    if (fromMe || !participant)
+      delete phoneKey.participant;
     const pdoMessage = {
       placeholderMessageResendRequest: [
         {
-          messageKey
+          messageKey: phoneKey
         }
       ],
-      peerDataOperationRequestType: import_WAProto.proto.Message.PeerDataOperationRequestType.PLACEHOLDER_MESSAGE_RESEND
+      peerDataOperationRequestType: import_protococktail.proto.Message.PeerDataOperationRequestType.PLACEHOLDER_MESSAGE_RESEND
     };
     setTimeout(async () => {
-      if (await placeholderResendCache.get(messageKey?.id)) {
+      if (await placeholderResendCache.get(resendId)) {
         logger.debug({ messageKey }, "PDO message without response after 8 seconds. Phone possibly offline");
-        await placeholderResendCache.del(messageKey?.id);
+        await placeholderResendCache.del(resendId);
       }
     }, 8e3);
     return sendPeerDataOperationMessage(pdoMessage);
@@ -147,6 +276,9 @@ const makeMessagesRecvSocket = (config) => {
           break;
         case "MessageCappingInfoNotification":
           handleMessageCappingNotification(data);
+          break;
+        case "NotificationGroupMemberShareGroupHistoryModePropertyUpdate":
+          handleGroupShareHistoryModeNotification(data);
           break;
         // newsletter ops still use the legacy <mex> child structure
         case "NotificationNewsletterUpdate":
@@ -201,6 +333,29 @@ const makeMessagesRecvSocket = (config) => {
         enforcementType
       }
     });
+  };
+  const handleGroupShareHistoryModeNotification = (data) => {
+    const payload = data.xwa2_notify_group_on_prop_change;
+    const mode = payload?.properties?.member_share_group_history_mode;
+    const groupId = typeof payload?.id === "string" ? (0, import_WABinary.jidNormalizedUser)(payload.id) : "";
+    if (!(0, import_WABinary.isJidGroup)(groupId) || typeof mode !== "string" || !mode) {
+      logger.warn({ id: payload?.id }, "group share history mode notification missing or invalid payload");
+      return;
+    }
+    if (shouldIgnoreJid(groupId)) {
+      return;
+    }
+    const updatedBy = payload.updated_by;
+    const author = typeof updatedBy?.id === "string" && updatedBy.id ? updatedBy.id : void 0;
+    const authorPn = typeof updatedBy?.pn === "string" && updatedBy.pn ? updatedBy.pn : void 0;
+    ev.emit("groups.update", [
+      {
+        id: groupId,
+        memberShareGroupHistoryMode: mode === "ALL_MEMBER_SHARE" ? "all_member_share" : "admin_share",
+        ...author ? { author } : {},
+        ...authorPn ? { authorPn } : {}
+      }
+    ]);
   };
   const handleMessageCappingNotification = (data) => {
     const payload = data.xwa2_notify_new_chat_messages_capping_info_update;
@@ -351,8 +506,8 @@ const makeMessagesRecvSocket = (config) => {
           if (plaintextNode?.content) {
             try {
               const contentBuf = typeof plaintextNode.content === "string" ? Buffer.from(plaintextNode.content, "binary") : Buffer.from(plaintextNode.content);
-              const messageProto = import_WAProto.proto.Message.decode(contentBuf).toJSON();
-              const fullMessage = import_WAProto.proto.WebMessageInfo.fromObject({
+              const messageProto = import_protococktail.proto.Message.decode(contentBuf).toJSON();
+              const fullMessage = import_protococktail.proto.WebMessageInfo.fromObject({
                 key: {
                   remoteJid: from,
                   id: child.attrs.message_id || child.attrs.server_id,
@@ -377,7 +532,7 @@ const makeMessagesRecvSocket = (config) => {
     }
   };
   const sendMessageAck = async (node, errorCode) => {
-    const stanza = (0, import_stanza_ack.buildAckStanza)(node, errorCode, authState.creds.me.id);
+    const stanza = (0, import_stanza_ack.buildAckStanza)(node, errorCode, authState.creds.me?.id);
     logger.debug({ recv: { tag: node.tag, attrs: node.attrs }, sent: stanza.attrs }, "sent ack");
     await sendNode(stanza);
   };
@@ -402,46 +557,51 @@ const makeMessagesRecvSocket = (config) => {
     };
     await query(stanza);
   };
-  const sendRetryRequest = async (node, forceIncludeKeys = false) => {
-    const { fullMessage } = (0, import_Utils.decodeMessageNode)(node, authState.creds.me.id, authState.creds.me.lid || "");
+  const sendRetryReceipt = async (node, forceIncludeKeys, statusSessionMode, decodedStatusKind, retryReason) => {
+    const { fullMessage, author: sessionJid } = (0, import_Utils.decodeMessageNode)(node, authState.creds.me.id, authState.creds.me.lid || "");
+    fullMessage.statusKind = decodedStatusKind ?? fullMessage.statusKind;
     const { key: msgKey } = fullMessage;
     const msgId = msgKey.id;
+    const retryParticipant = msgKey?.participant ?? msgKey?.remoteJid ?? node.attrs.from;
+    const key = `${msgId}:${retryParticipant}`;
     if (messageRetryManager) {
-      if (messageRetryManager.hasExceededMaxRetries(msgId)) {
-        logger.debug({ msgId }, "reached retry limit with new retry manager, clearing");
+      const attempt = await retryLocks.withLock(retryLockRef(msgId, retryParticipant), async () => {
+        messageRetryManager.restoreRetryCount(msgId, await msgRetryCache.get(key) ?? 0);
+        const result = messageRetryManager.tryIncrement(msgId);
+        if (result.proceed) {
+          await msgRetryCache.set(key, result.count);
+        }
+        return result;
+      });
+      if (!attempt.proceed) {
+        logger.debug({ msgId, count: attempt.count }, "reached retry limit with new retry manager");
         messageRetryManager.markRetryFailed(msgId);
-        return;
+        return false;
       }
-      const retryCount2 = messageRetryManager.incrementRetryCount(msgId);
-      const key2 = `${msgId}:${msgKey?.participant}`;
-      await msgRetryCache.set(key2, retryCount2);
     } else {
-      const key2 = `${msgId}:${msgKey?.participant}`;
-      let retryCount2 = await msgRetryCache.get(key2) || 0;
-      if (retryCount2 >= maxMsgRetryCount) {
-        logger.debug({ retryCount: retryCount2, msgId }, "reached retry limit, clearing");
-        await msgRetryCache.del(key2);
-        return;
+      const next = await incrementRetryAndGet(msgId, retryParticipant);
+      if (next > maxMsgRetryCount) {
+        logger.debug({ retryCount: next, msgId }, "reached retry limit");
+        return false;
       }
-      retryCount2 += 1;
-      await msgRetryCache.set(key2, retryCount2);
     }
-    const key = `${msgId}:${msgKey?.participant}`;
     const retryCount = await msgRetryCache.get(key) || 1;
     const { account, signedPreKey, signedIdentityKey: identityKey } = authState.creds;
     const fromJid = node.attrs.from;
+    const sessionScope = (0, import_Utils.getStatusSessionScope)(node, statusSessionMode);
     let shouldRecreateSession = false;
     let recreateReason = "";
     if (enableAutoSessionRecreation && messageRetryManager && retryCount > 1) {
       try {
-        const sessionId = signalRepository.jidToSignalProtocolAddress(fromJid);
-        const hasSession = await signalRepository.validateSession(fromJid);
-        const result = messageRetryManager.shouldRecreateSession(fromJid, hasSession.exists);
+        const hasSession = await signalRepository.validateSession(sessionJid, sessionScope);
+        const canonicalSessionJid = (0, import_WABinary.isPnUser)(sessionJid) || (0, import_WABinary.isHostedPnUser)(sessionJid) ? await signalRepository.lidMapping.getLIDForPN(sessionJid, { useUSync: false }) || sessionJid : sessionJid;
+        const retrySessionKey = `${signalRepository.jidToSignalProtocolAddress(canonicalSessionJid)}${sessionScope === "status" ? "_status" : ""}`;
+        const result = messageRetryManager.shouldRecreateSession(retrySessionKey, hasSession.exists);
         shouldRecreateSession = result.recreate;
         recreateReason = result.reason;
         if (shouldRecreateSession) {
           logger.debug({ fromJid, retryCount, reason: recreateReason }, "recreating session for retry");
-          await authState.keys.set({ session: { [sessionId]: null } });
+          await signalRepository.deleteSession([sessionJid], sessionScope ?? "default");
           forceIncludeKeys = true;
         }
       } catch (error) {
@@ -452,25 +612,27 @@ const makeMessagesRecvSocket = (config) => {
       if (messageRetryManager) {
         messageRetryManager.schedulePhoneRequest(msgId, async () => {
           try {
-            const requestId = await requestPlaceholderResend(msgKey);
+            const requestId = await requestPlaceholderResend(msgKey, fullMessage);
             logger.debug(`sendRetryRequest: requested placeholder resend (${requestId}) for message ${msgId} (scheduled)`);
           } catch (error) {
             logger.warn({ error, msgId }, "failed to send scheduled phone request");
           }
         });
       } else {
-        const msgId2 = await requestPlaceholderResend(msgKey);
+        const msgId2 = await requestPlaceholderResend(msgKey, fullMessage);
         logger.debug(`sendRetryRequest: requested placeholder resend for message ${msgId2}`);
       }
     }
     const deviceIdentity = (0, import_Utils.encodeSignedDeviceIdentity)(account, true);
-    await authState.keys.transaction(async () => {
+    let sent = false;
+    const sendWithKeys = authState.keys.transaction(async () => {
       const receipt = {
         tag: "receipt",
         attrs: {
           id: msgId,
           type: "retry",
-          to: node.attrs.from
+          to: node.attrs.from,
+          ...fullMessage.statusKind ? { class: "status" } : {}
         },
         content: [
           {
@@ -480,8 +642,8 @@ const makeMessagesRecvSocket = (config) => {
               id: node.attrs.id,
               t: node.attrs.t,
               v: "1",
-              // ADD ERROR FIELD
-              error: "0"
+              // left out when unknown, like WA Web
+              ...retryReason !== void 0 ? { error: retryReason.toString() } : {}
             }
           },
           {
@@ -516,8 +678,20 @@ const makeMessagesRecvSocket = (config) => {
         ev.emit("creds.update", update);
       }
       await sendNode(receipt);
+      sent = true;
       logger.info({ msgAttrs: node.attrs, retryCount }, "sent retry receipt");
     }, authState?.creds?.me?.id || "sendRetryRequest");
+    try {
+      await sendWithKeys;
+    } catch (err) {
+      if (!sent)
+        throw err;
+      logger.error({ err, msgId }, "sent retry receipt, but failed to save its keys");
+    }
+    return true;
+  };
+  const sendRetryRequest = async (node, forceIncludeKeys = false, statusSessionMode = config.getStatusSessionMode?.(), decodedStatusKind) => {
+    await sendRetryReceipt(node, forceIncludeKeys, statusSessionMode, decodedStatusKind);
   };
   const inFlightPreKeyLow = /* @__PURE__ */ new Set();
   const reissueTcTokenAfterIdentityChange = (from) => {
@@ -552,19 +726,22 @@ const makeMessagesRecvSocket = (config) => {
         return;
       }
       const countChild = (0, import_WABinary.getBinaryNodeChild)(node, "count");
+      if (!countChild) {
+        logger.debug({ node }, "encrypt notification without <count>, nothing to upload");
+        return;
+      }
       const count = +countChild.attrs.value;
-      const shouldUploadMorePreKeys = count < import_Defaults.MIN_PREKEY_COUNT;
-      logger.debug({ count, shouldUploadMorePreKeys }, "recv pre-key count");
-      if (shouldUploadMorePreKeys) {
-        if (stanzaId)
-          inFlightPreKeyLow.add(stanzaId);
+      logger.debug({ count }, "recv pre-key count, uploading pre-keys");
+      if (stanzaId)
+        inFlightPreKeyLow.add(stanzaId);
+      (0, import_Utils.runDetached)(async () => {
         try {
-          await uploadPreKeys();
+          await uploadPreKeys(import_Defaults.INITIAL_PREKEY_COUNT);
         } finally {
           if (stanzaId)
             inFlightPreKeyLow.delete(stanzaId);
         }
-      }
+      }, logger, { op: "preKeyLow.uploadPreKeys", stanzaId });
     } else {
       const result = await (0, import_Utils.handleIdentityChange)(node, {
         meId: authState.creds.me?.id,
@@ -572,6 +749,7 @@ const makeMessagesRecvSocket = (config) => {
         validateSession: signalRepository.validateSession,
         assertSessions,
         debounceCache: identityAssertDebounce,
+        inFlightRefreshes: inFlightIdentityRefreshes,
         logger,
         onBeforeSessionRefresh: reissueTcTokenAfterIdentityChange
       });
@@ -612,7 +790,7 @@ const makeMessagesRecvSocket = (config) => {
       case "not_ephemeral":
         msg.message = {
           protocolMessage: {
-            type: import_WAProto.proto.Message.ProtocolMessage.Type.EPHEMERAL_SETTING,
+            type: import_protococktail.proto.Message.ProtocolMessage.Type.EPHEMERAL_SETTING,
             ephemeralExpiration: +(child.attrs.expiration || 0)
           }
         };
@@ -698,6 +876,10 @@ const makeMessagesRecvSocket = (config) => {
           isDenied ? "revoked" : "rejected"
         ];
         break;
+    }
+    const notify = fullNode.attrs.notify;
+    if (notify && (msg.messageStubType || msg.message)) {
+      msg.pushName = notify;
     }
   };
   const handleDevicesNotification = async (node) => {
@@ -809,21 +991,25 @@ const makeMessagesRecvSocket = (config) => {
         }
         break;
       case "server_sync":
-        const update = (0, import_WABinary.getBinaryNodeChild)(node, "collection");
-        if (update) {
-          const name = update.attrs.name;
-          await resyncAppState([name], false);
+        const collections = (0, import_WABinary.getBinaryNodeChildren)(node, "collection").map(({ attrs }) => attrs.name).filter(Boolean);
+        for (const collection of new Set(collections)) {
+          (0, import_Utils.runDetached)(() => resyncAppState([collection], false), logger, {
+            op: "server_sync.resyncAppState",
+            collection
+          });
         }
         break;
       case "picture":
         const setPicture = (0, import_WABinary.getBinaryNodeChild)(node, "set");
         const delPicture = (0, import_WABinary.getBinaryNodeChild)(node, "delete");
-        ev.emit("contacts.update", [
-          {
-            id: (0, import_WABinary.jidNormalizedUser)(node?.attrs?.from) || (setPicture || delPicture)?.attrs?.hash || "",
-            imgUrl: setPicture ? "changed" : "removed"
-          }
-        ]);
+        const pictureChange = setPicture || delPicture;
+        if (!pictureChange) {
+          break;
+        }
+        const pictureTarget = (0, import_WABinary.jidNormalizedUser)(pictureChange.attrs.jid) || (0, import_WABinary.jidNormalizedUser)(node?.attrs?.from) || pictureChange.attrs.hash || "";
+        if (!shouldIgnoreJid(pictureTarget)) {
+          ev.emit("contacts.update", [{ id: pictureTarget, imgUrl: setPicture ? "changed" : "removed" }]);
+        }
         if ((0, import_WABinary.isJidGroup)(from)) {
           const node2 = setPicture || delPicture;
           result.messageStubType = import_Types.WAMessageStubType.GROUP_CHANGE_ICON;
@@ -862,6 +1048,8 @@ const makeMessagesRecvSocket = (config) => {
         break;
       case "link_code_companion_reg":
         const linkCodeCompanionReg = (0, import_WABinary.getBinaryNodeChild)(node, "link_code_companion_reg");
+        if (linkCodeCompanionReg?.attrs.stage !== "primary_hello")
+          break;
         const ref = toRequiredBuffer((0, import_WABinary.getBinaryNodeChildBuffer)(linkCodeCompanionReg, "link_code_pairing_ref"));
         const primaryIdentityPublicKey = toRequiredBuffer((0, import_WABinary.getBinaryNodeChildBuffer)(linkCodeCompanionReg, "primary_identity_pub"));
         const primaryEphemeralPublicKeyWrapped = toRequiredBuffer((0, import_WABinary.getBinaryNodeChildBuffer)(linkCodeCompanionReg, "link_code_pairing_wrapped_primary_ephemeral_pub"));
@@ -947,8 +1135,7 @@ const makeMessagesRecvSocket = (config) => {
       clearTimeout(tcTokenIndexTimer);
       tcTokenIndexTimer = void 0;
     }
-    const write = await (0, import_tc_token_utils.buildMergedTcTokenIndexWrite)(authState.keys, tcTokenKnownJids);
-    return authState.keys.set({ tctoken: write });
+    await (0, import_tc_token_utils.commitTcTokenWithIndex)(authState.keys, tcTokenKnownJids);
   }
   function scheduleTcTokenIndexSave() {
     if (tcTokenIndexTimer) {
@@ -1003,9 +1190,34 @@ const makeMessagesRecvSocket = (config) => {
     return retryCount < maxMsgRetryCount;
   };
   const updateSendMessageAgainCount = async (id, participant) => {
-    const key = `${id}:${participant}`;
-    const newValue = (await msgRetryCache.get(key) || 0) + 1;
-    await msgRetryCache.set(key, newValue);
+    await incrementRetryAndGet(id, participant);
+  };
+  const acceptRetryIds = async (ids, participant) => {
+    const accepted = [];
+    for (const id of ids) {
+      if (id && await willSendMessageAgain(id, participant)) {
+        await updateSendMessageAgainCount(id, participant);
+        accepted.push(id);
+      }
+    }
+    return accepted;
+  };
+  const isAllowedGroupHistoryRetry = async (bundle, requester) => {
+    const { id: meId, lid: meLid } = authState.creds.me;
+    if ((0, import_WABinary.areJidsSameUser)(requester, meId) || !!meLid && (0, import_WABinary.areJidsSameUser)(requester, meLid)) {
+      return true;
+    }
+    const user = (0, import_WABinary.jidNormalizedUser)(requester);
+    if ((0, import_group_history.isGroupHistoryReceiver)(bundle.messageHistoryMetadata, [user])) {
+      return true;
+    }
+    try {
+      const alternate = (0, import_WABinary.isLidUser)(user) ? await signalRepository.lidMapping.getPNForLID(user) : await signalRepository.lidMapping.getLIDForPN(user);
+      return (0, import_group_history.isGroupHistoryReceiver)(bundle.messageHistoryMetadata, [alternate]);
+    } catch (err) {
+      logger.warn({ err, requester }, "failed to map history bundle retry requester");
+      return false;
+    }
   };
   const sendMessagesAgain = async (key, ids, retryNode, receiptNode) => {
     const remoteJid = key.remoteJid;
@@ -1013,12 +1225,17 @@ const makeMessagesRecvSocket = (config) => {
     const retryCount = +retryNode.attrs.count || 1;
     const msgId = ids[0];
     const msgs = [];
+    const groupStatusIds = /* @__PURE__ */ new Set();
+    let deniedBundle = false;
     for (const id of ids) {
       let msg;
       if (messageRetryManager) {
         const cachedMsg = messageRetryManager.getRecentMessage(remoteJid, id);
         if (cachedMsg) {
           msg = cachedMsg.message;
+          if (cachedMsg.groupStatus) {
+            groupStatusIds.add(id);
+          }
           logger.debug({ jid: remoteJid, id }, "found message in retry cache");
           messageRetryManager.markRetrySuccess(id);
         }
@@ -1032,7 +1249,19 @@ const makeMessagesRecvSocket = (config) => {
           }
         }
       }
+      if (msg && messageRetryManager?.isGroupStatusMessage(remoteJid, id)) {
+        groupStatusIds.add(id);
+      }
+      const historyBundle = msg ? (0, import_Utils.normalizeMessageContent)(msg)?.messageHistoryBundle : void 0;
+      if (historyBundle && !await isAllowedGroupHistoryRetry(historyBundle, participant)) {
+        logger.warn({ jid: remoteJid, id, participant }, "ignoring history bundle retry from a non-receiver");
+        msg = void 0;
+        deniedBundle = true;
+      }
       msgs.push(msg);
+    }
+    if (deniedBundle && !msgs.some(Boolean)) {
+      return;
     }
     const sendToAll = !(0, import_WABinary.jidDecode)(participant)?.device;
     const sessionId = signalRepository.jidToSignalProtocolAddress(participant);
@@ -1053,7 +1282,7 @@ const makeMessagesRecvSocket = (config) => {
         const info = await signalRepository.getSessionInfo(participant);
         if (info && info.registrationId !== 0 && info.registrationId !== receivedRegId) {
           logger.info({ participant, stored: info.registrationId, received: receivedRegId }, "reg id mismatch on retry without bundle, deleting session");
-          await authState.keys.set({ session: { [sessionId]: null } });
+          await signalRepository.deleteSession([participant]);
         }
       }
     }
@@ -1066,7 +1295,7 @@ const makeMessagesRecvSocket = (config) => {
         } else if (retryCount > BASE_KEY_CHECK_RETRY) {
           if (messageRetryManager.hasSameBaseKey(sessionId, msgId, info.baseKey)) {
             logger.warn({ participant, retryCount }, "base key collision on retry, forcing fresh session");
-            await authState.keys.set({ session: { [sessionId]: null } });
+            await signalRepository.deleteSession([participant], "default");
           }
           messageRetryManager.deleteBaseKey(sessionId, msgId);
         }
@@ -1077,12 +1306,14 @@ const makeMessagesRecvSocket = (config) => {
     if (enableAutoSessionRecreation && messageRetryManager && retryCount > 1 && !injectedFromBundle) {
       try {
         const hasSession = await signalRepository.validateSession(participant);
-        const result = messageRetryManager.shouldRecreateSession(participant, hasSession.exists);
+        const canonicalParticipant = (0, import_WABinary.isPnUser)(participant) || (0, import_WABinary.isHostedPnUser)(participant) ? await signalRepository.lidMapping.getLIDForPN(participant, { useUSync: false }) || participant : participant;
+        const retrySessionKey = signalRepository.jidToSignalProtocolAddress(canonicalParticipant);
+        const result = messageRetryManager.shouldRecreateSession(retrySessionKey, hasSession.exists);
         shouldRecreateSession = result.recreate;
         recreateReason = result.reason;
         if (shouldRecreateSession) {
           logger.debug({ participant, retryCount, reason: recreateReason }, "recreating session for outgoing retry");
-          await authState.keys.set({ session: { [sessionId]: null } });
+          await signalRepository.deleteSession([participant], "default");
         }
       } catch (error) {
         logger.warn({ error, participant }, "failed to check session recreation for outgoing retry");
@@ -1092,16 +1323,20 @@ const makeMessagesRecvSocket = (config) => {
       await assertSessions([participant], true);
     }
     if ((0, import_WABinary.isJidGroup)(remoteJid)) {
-      await authState.keys.set({ "sender-key-memory": { [remoteJid]: null } });
+      await resetGroupSenderKeyMemory(remoteJid);
     }
     logger.debug({ participant, sendToAll, shouldRecreateSession, recreateReason, injectedFromBundle }, "prepared session for retry resend");
     for (const [i, msg] of msgs.entries()) {
       if (!ids[i])
         continue;
-      if (msg && await willSendMessageAgain(ids[i], participant)) {
-        await updateSendMessageAgainCount(ids[i], participant);
+      if (msg) {
         const msgRelayOpts = { messageId: ids[i] };
-        if (sendToAll) {
+        if (groupStatusIds.has(ids[i])) {
+          msgRelayOpts.groupStatus = true;
+        }
+        if ((0, import_Utils.normalizeMessageContent)(msg)?.messageHistoryBundle) {
+          msgRelayOpts.participant = { jid: participant, count: +retryNode.attrs.count };
+        } else if (sendToAll) {
           msgRelayOpts.useUserDevicesCache = false;
         } else {
           msgRelayOpts.participant = {
@@ -1109,6 +1344,9 @@ const makeMessagesRecvSocket = (config) => {
             count: +retryNode.attrs.count
           };
         }
+        const bizNode = (0, import_interactive_messages.getBizNodeForMessage)(msg);
+        if (bizNode)
+          msgRelayOpts.additionalNodes = [bizNode];
         await relayMessage(key.remoteJid, msg, msgRelayOpts);
       } else {
         logger.debug({ jid: key.remoteJid, id: ids[i] }, "recv retry request, but message not available");
@@ -1134,14 +1372,20 @@ const makeMessagesRecvSocket = (config) => {
     }
     try {
       await Promise.all([
-        receiptMutex.mutex(async () => {
+        // Per-chat receipt serialization (Stage 10): keyed on `remoteJid`
+        // so receipts for different chats process in parallel; same-chat
+        // receipts still serialize to preserve per-chat ordering.
+        // `remoteJid ?? '__no-chat__'` falls back to a sentinel so a
+        // receipt without a chat id (rare; defensive) doesn't try to
+        // acquire an empty-string key bucket.
+        receiptMutex.mutex(remoteJid ?? "__no-chat__", async () => {
           const status = (0, import_Utils.getStatusFromReceiptType)(attrs.type);
           if (typeof status !== "undefined" && // basically, we only want to know when a message from us has been delivered to/read by the other person
           // or another device of ours has read some messages
-          (status >= import_WAProto.proto.WebMessageInfo.Status.SERVER_ACK || !isNodeFromMe)) {
+          (status >= import_protococktail.proto.WebMessageInfo.Status.SERVER_ACK || !isNodeFromMe)) {
             if ((0, import_WABinary.isJidGroup)(remoteJid) || (0, import_WABinary.isJidStatusBroadcast)(remoteJid)) {
               if (attrs.participant) {
-                const updateKey = status === import_WAProto.proto.WebMessageInfo.Status.DELIVERY_ACK ? "receiptTimestamp" : "readTimestamp";
+                const updateKey = status === import_protococktail.proto.WebMessageInfo.Status.DELIVERY_ACK ? "receiptTimestamp" : "readTimestamp";
                 ev.emit("message-receipt.update", ids.map((id) => ({
                   key: { ...key, id },
                   receipt: {
@@ -1153,27 +1397,35 @@ const makeMessagesRecvSocket = (config) => {
             } else {
               ev.emit("messages.update", ids.map((id) => ({
                 key: { ...key, id },
-                update: { status, messageTimestamp: (0, import_Utils.toNumber)(+(attrs.t ?? 0)) }
+                update: { status }
               })));
+              const receiptTimestamp = Number(attrs.t);
+              const updateKey = status === import_protococktail.proto.WebMessageInfo.Status.DELIVERY_ACK ? "receiptTimestamp" : status === import_protococktail.proto.WebMessageInfo.Status.READ ? "readTimestamp" : status === import_protococktail.proto.WebMessageInfo.Status.PLAYED ? "playedTimestamp" : void 0;
+              if (updateKey && Number.isSafeInteger(receiptTimestamp) && receiptTimestamp > 0) {
+                ev.emit("message-receipt.update", ids.map((id) => ({
+                  key: { ...key, id },
+                  receipt: { userJid: (0, import_WABinary.jidNormalizedUser)(attrs.from), [updateKey]: receiptTimestamp }
+                })));
+              }
             }
           }
           if (attrs.type === "retry") {
             key.participant = key.participant || attrs.from;
             const retryNode = (0, import_WABinary.getBinaryNodeChild)(node, "retry");
-            if (ids[0] && key.participant && await willSendMessageAgain(ids[0], key.participant)) {
-              if (key.fromMe) {
-                try {
-                  await updateSendMessageAgainCount(ids[0], key.participant);
-                  logger.debug({ attrs, key }, "recv retry request");
-                  await sendMessagesAgain(key, ids, retryNode, node);
-                } catch (error) {
-                  logger.error({ key, ids, trace: error instanceof Error ? error.stack : "Unknown error" }, "error in sending message again");
+            if (!key.fromMe) {
+              logger.info({ attrs, key }, "recv retry for not fromMe message");
+            } else if (key.participant) {
+              try {
+                const acceptedIds = await acceptRetryIds(ids, key.participant);
+                if (acceptedIds.length) {
+                  logger.debug({ attrs, key, ids: acceptedIds }, "recv retry request");
+                  await sendMessagesAgain(key, acceptedIds, retryNode, node);
+                } else {
+                  logger.info({ attrs, key }, "will not send message again, as sent too many times");
                 }
-              } else {
-                logger.info({ attrs, key }, "recv retry for not fromMe message");
+              } catch (error) {
+                logger.error({ key, ids, trace: error instanceof Error ? error.stack : "Unknown error" }, "error in sending message again");
               }
-            } else {
-              logger.info({ attrs, key }, "will not send message again, as sent too many times");
             }
           }
         })
@@ -1203,7 +1455,7 @@ const makeMessagesRecvSocket = (config) => {
             };
             msg.participant ?? (msg.participant = node.attrs.participant);
             msg.messageTimestamp = +node.attrs.t;
-            const fullMsg = import_WAProto.proto.WebMessageInfo.fromObject(msg);
+            const fullMsg = import_protococktail.proto.WebMessageInfo.fromObject(msg);
             await upsertMessage(fullMsg, "append");
           }
         })
@@ -1212,43 +1464,115 @@ const makeMessagesRecvSocket = (config) => {
       await sendMessageAck(node).catch((ackErr) => logger.error({ ackErr }, "failed to ack notification"));
     }
   };
+  const handleBotMessage = async (node, encNode) => {
+    const metaNode = (0, import_WABinary.getBinaryNodeChild)(node, "meta");
+    const botNode = (0, import_WABinary.getBinaryNodeChild)(node, "bot");
+    let acked = false;
+    const nack = async (reason, extra) => {
+      logger.debug({ msgId: node.attrs.id, from: node.attrs.from, reason, ...extra }, "could not decrypt msmsg");
+      acked = true;
+      await sendMessageAck(node, import_Utils.NACK_REASONS.MissingMessageSecret);
+    };
+    const decryptAndUpsert = async () => {
+      if (!(encNode.content instanceof Uint8Array) || !metaNode?.attrs.target_id) {
+        return nack("invalid-envelope");
+      }
+      let decoded;
+      try {
+        decoded = (0, import_Utils.decodeMessageNode)(node, authState.creds.me.id, authState.creds.me.lid || "");
+      } catch (err) {
+        return nack("undecodable-stanza", { err });
+      }
+      const { fullMessage: msg, author } = decoded;
+      await messageMutex.mutex(msg.key.remoteJid ?? "__no-chat__", async () => {
+        const result = await (0, import_Utils.decryptMessageAddon)({
+          key: msg.key,
+          bot: {
+            ciphertext: encNode.content,
+            author,
+            targetId: metaNode.attrs.target_id,
+            targetSenderJid: metaNode.attrs.target_sender_jid,
+            targetChatJid: metaNode.attrs.target_chat_jid,
+            editTargetId: botNode?.attrs.edit_target_id,
+            editType: botNode?.attrs.edit
+          }
+        }, {
+          me: { id: authState.creds.me.id, lid: authState.creds.me.lid },
+          getParent: (0, import_Utils.makeAddonParentLookup)(getMessage),
+          getStoredParent: (key) => messageSecretStore.get(key),
+          lidMapping: signalRepository.lidMapping,
+          logger
+        });
+        if (!result.ok) {
+          return nack(result.reason, { targetKey: result.targetKey, err: result.error });
+        }
+        if (result.kind !== "botMessage") {
+          return nack("not-bot-message");
+        }
+        msg.message = result.message;
+        acked = true;
+        await sendReceipt(msg.key.remoteJid, msg.key.participant, [msg.key.id], sendActiveReceipts ? void 0 : "inactive");
+        (0, import_Utils.cleanMessage)(msg, authState.creds.me.id, authState.creds.me.lid);
+        await upsertMessage(msg, node.attrs.offline ? "append" : "notify");
+      });
+    };
+    try {
+      await decryptAndUpsert();
+    } catch (error) {
+      logger.error({ error, msgId: node.attrs.id }, "error in handling msmsg");
+      if (!acked) {
+        await nack("unhandled-error").catch((ackErr) => logger.error({ ackErr }, "failed to ack msmsg after error"));
+      }
+    }
+  };
   const handleMessage = async (node) => {
     const encNode = (0, import_WABinary.getBinaryNodeChild)(node, "enc");
     if (encNode?.attrs.type === "msmsg") {
-      logger.debug({ key: node.attrs.key }, "ignored msmsg");
-      await sendMessageAck(node, import_Utils.NACK_REASONS.MissingMessageSecret);
-      return;
+      return handleBotMessage(node, encNode);
     }
     let acked = false;
     try {
-      const { fullMessage: msg, category, author, decrypt } = (0, import_Utils.decryptMessageNode)(node, authState.creds.me.id, authState.creds.me.lid || "", signalRepository, logger);
+      const statusSessionMode = config.getStatusSessionMode?.() ?? 1;
+      const { fullMessage: msg, category, author, decrypt, getRetryReason } = (0, import_Utils.decryptMessageNode)(node, authState.creds.me.id, authState.creds.me.lid || "", signalRepository, logger, statusSessionMode);
       const alt = msg.key.participantAlt || msg.key.remoteJidAlt;
       if (!!alt) {
-        const altServer = (0, import_WABinary.jidDecode)(alt)?.server;
-        const primaryJid = msg.key.participant || msg.key.remoteJid;
-        if (altServer === "lid") {
-          if (!await signalRepository.lidMapping.getPNForLID(alt)) {
-            await signalRepository.lidMapping.storeLIDPNMappings([{ lid: alt, pn: primaryJid }]);
-            await signalRepository.migrateSession(primaryJid, alt);
+        await lidMigrationLocks.withLock({ namespace: "lid-migration", id: alt }, async () => {
+          const altServer = (0, import_WABinary.jidDecode)(alt)?.server;
+          const primaryJid = msg.key.participant || msg.key.remoteJid;
+          if (altServer === "lid") {
+            const existingPn = await signalRepository.lidMapping.getPNForLID(alt);
+            if (existingPn !== primaryJid) {
+              await signalRepository.lidMapping.storeLIDPNMappings([{ lid: alt, pn: primaryJid }]);
+              await signalRepository.migrateSession(primaryJid, alt);
+            }
+          } else {
+            const existingLid = await signalRepository.lidMapping.getLIDForPN(alt);
+            if (existingLid !== primaryJid) {
+              await signalRepository.lidMapping.storeLIDPNMappings([{ lid: primaryJid, pn: alt }]);
+              await signalRepository.migrateSession(alt, primaryJid);
+            }
           }
-        } else {
-          await signalRepository.lidMapping.storeLIDPNMappings([{ lid: primaryJid, pn: alt }]);
-          await signalRepository.migrateSession(alt, primaryJid);
-        }
+        });
       }
-      await messageMutex.mutex(async () => {
+      const messageChatKey = msg.key?.remoteJid ?? "__no-chat__";
+      await messageMutex.mutex(messageChatKey, async () => {
         await decrypt();
-        if (msg.key?.remoteJid && msg.key?.id && msg.message && messageRetryManager) {
-          messageRetryManager.addRecentMessage(msg.key.remoteJid, msg.key.id, msg.message);
+        if (msg.messageStubType === import_protococktail.proto.WebMessageInfo.StubType.CIPHERTEXT && msg.messageStubParameters?.[0] === import_Utils.UNSUPPORTED_STATUS_SESSION_ERROR_TEXT) {
+          logger.warn({ msgId: msg.key.id }, "status session unsupported by configured repository");
+          acked = true;
+          return sendMessageAck(node, import_Utils.NACK_REASONS.UnrecognizedStanza);
         }
-        if (msg.messageStubType === import_WAProto.proto.WebMessageInfo.StubType.CIPHERTEXT && msg.category !== "peer") {
+        if (msg.messageStubType === import_protococktail.proto.WebMessageInfo.StubType.CIPHERTEXT && msg.category !== "peer") {
           if (msg?.messageStubParameters?.[0] === import_Utils.MISSING_KEYS_ERROR_TEXT) {
             acked = true;
             return sendMessageAck(node, import_Utils.NACK_REASONS.ParsingError);
           }
-          if (msg.messageStubParameters?.[0] === import_Utils.NO_MESSAGE_FOUND_ERROR_TEXT) {
-            const unavailableNode = (0, import_WABinary.getBinaryNodeChild)(node, "unavailable");
-            const unavailableType = unavailableNode?.attrs?.type;
+          const unavailableType = (0, import_WABinary.getBinaryNodeChild)(node, "unavailable")?.attrs?.type;
+          if (msg.messageStubParameters?.[0] === import_Utils.NO_MESSAGE_FOUND_ERROR_TEXT && unavailableType === "sender_drop") {
+            msg.messageStubParameters = [import_Utils.NO_MESSAGE_FOUND_ERROR_TEXT, unavailableType];
+            acked = true;
+            await sendMessageAck(node);
+          } else if (msg.messageStubParameters?.[0] === import_Utils.NO_MESSAGE_FOUND_ERROR_TEXT) {
             if (unavailableType === "bot_unavailable_fanout" || unavailableType === "hosted_unavailable_fanout" || unavailableType === "view_once_unavailable_fanout") {
               logger.debug({ msgId: msg.key.id, unavailableType }, "skipping placeholder resend for excluded unavailable type");
               acked = true;
@@ -1271,7 +1595,8 @@ const makeMessagesRecvSocket = (config) => {
               messageTimestamp: msg.messageTimestamp,
               pushName: msg.pushName,
               participant: msg.participant,
-              verifiedBizName: msg.verifiedBizName
+              verifiedBizName: msg.verifiedBizName,
+              statusKind: msg.statusKind
             };
             requestPlaceholderResend(cleanKey, msgData).then((requestId) => {
               if (requestId && requestId !== "RESOLVED") {
@@ -1289,7 +1614,7 @@ const makeMessagesRecvSocket = (config) => {
             acked = true;
             await sendMessageAck(node);
           } else {
-            if ((0, import_WABinary.isJidStatusBroadcast)(msg.key.remoteJid)) {
+            if (msg.statusKind === "personal" || msg.statusKind === "group" || msg.isGroupStatus) {
               const messageAge = (0, import_Utils.unixTimestampSeconds)() - (0, import_Utils.toNumber)(msg.messageTimestamp);
               if (messageAge > import_Defaults.STATUS_EXPIRY_SECONDS) {
                 logger.debug({ msgId: msg.key.id, messageAge, remoteJid: msg.key.remoteJid }, "skipping retry for expired status message");
@@ -1298,23 +1623,11 @@ const makeMessagesRecvSocket = (config) => {
               }
             }
             logger.debug("[handleMessage] Attempting retry request for failed decryption");
-            await retryMutex.mutex(async () => {
-              try {
-                if (!ws.isOpen) {
-                  logger.debug({ node }, "Connection closed, skipping retry");
-                  return;
-                }
-                const encNode2 = (0, import_WABinary.getBinaryNodeChild)(node, "enc");
-                await sendRetryRequest(node, !encNode2);
-                if (retryRequestDelayMs) {
-                  await (0, import_Utils.delay)(retryRequestDelayMs);
-                }
-              } catch (err) {
-                logger.error({ err }, "Failed to send retry");
-              }
-              acked = true;
+            const retrySent = await attemptRetryRequest(node, statusSessionMode, msg.statusKind, getRetryReason());
+            acked = true;
+            if (!retrySent && ws.isOpen) {
               await sendMessageAck(node, import_Utils.NACK_REASONS.UnhandledError);
-            });
+            }
           }
         } else {
           if (messageRetryManager && msg.key.id) {
@@ -1335,7 +1648,15 @@ const makeMessagesRecvSocket = (config) => {
               type = "inactive";
             }
             acked = true;
-            await sendReceipt(msg.key.remoteJid, participant, [msg.key.id], type);
+            await sendReceipt(
+              msg.key.remoteJid,
+              participant,
+              [msg.key.id],
+              type,
+              // WAWebDeliveryReceiptClassUtils: personal and channel statuses, and group statuses flagged
+              // on the stanza; a wrapped post in a plain <message> gets no class
+              msg.statusKind === "personal" || msg.statusKind === "channel" || (0, import_Utils.isGroupStatusStanza)(node) ? "status" : void 0
+            );
             const isAnyHistoryMsg = (0, import_Utils.getHistoryMsg)(msg.message);
             if (isAnyHistoryMsg) {
               const jid = (0, import_WABinary.jidNormalizedUser)(msg.key.remoteJid);
@@ -1349,6 +1670,7 @@ const makeMessagesRecvSocket = (config) => {
         }
         (0, import_Utils.cleanMessage)(msg, authState.creds.me.id, authState.creds.me.lid);
         await upsertMessage(msg, node.attrs.offline ? "append" : "notify");
+        maybeAutoImportGroupHistory(msg);
       });
     } catch (error) {
       logger.error({ error, node: (0, import_WABinary.binaryNodeToString)(node) }, "error in handling message");
@@ -1358,6 +1680,8 @@ const makeMessagesRecvSocket = (config) => {
     }
   };
   const handleCall = async (node) => {
+    const handlerAck = callHandlerAcks.has(node) ? callHandlerAcks.get(node) : runCallStanzaHandler(node);
+    callHandlerAcks.delete(node);
     try {
       const { attrs } = node;
       const [infoChild] = (0, import_WABinary.getAllBinaryNodeChildren)(node);
@@ -1367,12 +1691,14 @@ const makeMessagesRecvSocket = (config) => {
       const status = (0, import_Utils.getCallStatusFromNode)(infoChild);
       const callId = infoChild.attrs["call-id"];
       const from = infoChild.attrs.from || infoChild.attrs["call-creator"];
+      const creator = infoChild.attrs["call-creator"] || from;
+      const creatorLidUser = (0, import_WABinary.isLidUser)(creator) || (0, import_WABinary.isHostedLidUser)(creator) ? (0, import_WABinary.jidDecode)(creator)?.user : void 0;
       const call = {
         chatId: attrs.from,
         from,
         callerPn: infoChild.attrs["caller_pn"],
         id: callId,
-        date: new Date(+attrs.t * 1e3),
+        date: attrs.t === void 0 ? /* @__PURE__ */ new Date() : new Date(+attrs.t * 1e3),
         offline: !!attrs.offline,
         status
       };
@@ -1383,30 +1709,59 @@ const makeMessagesRecvSocket = (config) => {
           call.latencyMs = latencyMs;
         }
       }
-      if (status === "offer") {
-        call.isVideo = !!(0, import_WABinary.getBinaryNodeChild)(infoChild, "video");
-        call.isGroup = infoChild.attrs.type === "group" || !!infoChild.attrs["group-jid"];
-        call.groupJid = infoChild.attrs["group-jid"];
-        await callOfferCache.set(call.id, call);
-      }
-      const existingCall = await callOfferCache.get(call.id);
-      if (existingCall) {
-        call.isVideo = existingCall.isVideo;
-        call.isGroup = existingCall.isGroup;
-        call.callerPn = call.callerPn || existingCall.callerPn;
-      }
-      if (status === "reject" || status === "accept" || status === "timeout" || status === "terminate") {
-        await callOfferCache.del(call.id);
-      }
-      ev.emit("call", [call]);
+      await callLocks.withLock({ namespace: "call", id: callId }, async () => {
+        if (status === "offer") {
+          call.isVideo = !!(0, import_WABinary.getBinaryNodeChild)(infoChild, "video");
+          call.isGroup = infoChild.attrs.type === "group" || !!infoChild.attrs["group-jid"];
+          call.groupJid = infoChild.attrs["group-jid"];
+          await callOfferCache.set(call.id, call);
+        } else {
+          const existingCall = await callOfferCache.get(call.id);
+          if (existingCall) {
+            call.isVideo = existingCall.isVideo;
+            call.isGroup = existingCall.isGroup;
+            call.callerPn = call.callerPn || existingCall.callerPn;
+            if (existingCall.groupJid) {
+              call.groupJid = existingCall.groupJid;
+            }
+          }
+          if (!call.callerPn && creatorLidUser) {
+            const pn = await signalRepository.lidMapping.getPNForLID(`${creatorLidUser}@lid`).catch((err) => {
+              logger.debug({ err }, "failed to resolve call caller PN from LID");
+              return null;
+            });
+            if (pn) {
+              call.callerPn = (0, import_WABinary.jidNormalizedUser)(pn);
+            }
+          }
+        }
+        if (status === "reject" || status === "accept" || status === "terminate") {
+          await callOfferCache.del(call.id);
+        }
+        ev.emit("call", [call]);
+      });
     } catch (error) {
       logger.error({ error, node: (0, import_WABinary.binaryNodeToString)(node) }, "error in handling call");
     } finally {
-      await sendMessageAck(node).catch((ackErr) => logger.error({ ackErr }, "failed to ack call"));
+      if (!handlerAck || !await handlerAck) {
+        await sendMessageAck(node).catch((ackErr) => logger.error({ ackErr }, "failed to ack call"));
+      }
     }
   };
-  const handleBadAck = async ({ attrs }) => {
-    const key = { remoteJid: attrs.from, fromMe: true, id: attrs.id };
+  const handleMessageAck = async (ack) => {
+    const { attrs } = ack;
+    const { from, id, server_id: serverId } = attrs;
+    const isNewsletter = (0, import_WABinary.isJidNewsletter)(from);
+    const ackKey = from && id ? (0, import_messages_send.messageAckKey)(from, id) : void 0;
+    const pending = ackKey ? pendingMessageAcks.get(ackKey) : void 0;
+    const mutation = isNewsletter && (attrs.edit === "3" || attrs.edit === "8");
+    if ((isNewsletter ? !mutation : !attrs.edit) || pending?.mutation) {
+      pending?.finish(ack);
+    }
+    if (mutation || pending?.mutation) {
+      return;
+    }
+    const key = { remoteJid: from, fromMe: true, id };
     if (attrs.error) {
       const isReachoutTimelocked = attrs.error === String(import_Utils.NACK_REASONS.SenderReachoutTimelocked);
       if (attrs.error === import_Utils.SERVER_ERROR_CODES.MessageAccountRestriction) {
@@ -1452,6 +1807,14 @@ const makeMessagesRecvSocket = (config) => {
           }
         }
       ]);
+    } else if (isNewsletter && ackKey && serverId) {
+      newsletterServerIds.set(ackKey, serverId);
+      ev.emit("messages.update", [
+        {
+          key,
+          update: { key: { ...key, server_id: serverId }, status: import_Types.WAMessageStatus.SERVER_ACK }
+        }
+      ]);
     }
   };
   const processNodeWithBuffer = async (node, identifier, exec) => {
@@ -1462,8 +1825,17 @@ const makeMessagesRecvSocket = (config) => {
       return exec(node, false).catch((err) => onUnexpectedError(err, identifier));
     }
   };
+  const handleStatus = async (node) => {
+    const from = node.attrs.from;
+    if (!from || !(0, import_WABinary.isJidStatusBroadcast)(from) && !(0, import_WABinary.isJidGroup)(from) && !(0, import_WABinary.isJidNewsletter)(from)) {
+      await sendMessageAck(node, import_Utils.NACK_REASONS.ParsingError);
+      return;
+    }
+    await handleMessage(node);
+  };
   const offlineNodeProcessor = (0, import_offline_node_processor.makeOfflineNodeProcessor)(/* @__PURE__ */ new Map([
     ["message", handleMessage],
+    ["status", handleStatus],
     ["call", handleCall],
     ["receipt", handleReceipt],
     ["notification", handleNotification]
@@ -1485,6 +1857,9 @@ const makeMessagesRecvSocket = (config) => {
       await sendMessageAck(node, type === "message" ? import_Utils.NACK_REASONS.UnhandledError : void 0);
       return;
     }
+    if (type === "call") {
+      callHandlerAcks.set(node, runCallStanzaHandler(node));
+    }
     const isOffline = !!node.attrs.offline;
     if (isOffline) {
       offlineNodeProcessor.enqueue(type, node);
@@ -1501,11 +1876,14 @@ const makeMessagesRecvSocket = (config) => {
   ws.on("CB:receipt", async (node) => {
     await processNode("receipt", node, "handling receipt", handleReceipt);
   });
+  ws.on("CB:status", async (node) => {
+    await processNode("status", node, "processing status", handleStatus);
+  });
   ws.on("CB:notification", async (node) => {
     await processNode("notification", node, "handling notification", handleNotification);
   });
   ws.on("CB:ack,class:message", (node) => {
-    handleBadAck(node).catch((error) => onUnexpectedError(error, "handling bad ack"));
+    handleMessageAck(node).catch((error) => onUnexpectedError(error, "handling message ack"));
   });
   ev.on("call", async ([call]) => {
     if (!call) {
@@ -1529,7 +1907,7 @@ const makeMessagesRecvSocket = (config) => {
       } else {
         msg.message = { call: { callKey: Buffer.from(call.id) } };
       }
-      const protoMsg = import_WAProto.proto.WebMessageInfo.fromObject(msg);
+      const protoMsg = import_protococktail.proto.WebMessageInfo.fromObject(msg);
       await upsertMessage(protoMsg, call.offline ? "append" : "notify");
     }
   });
@@ -1559,6 +1937,7 @@ const makeMessagesRecvSocket = (config) => {
     }
   });
   registerSocketEndHandler(() => {
+    newsletterServerIds.clear();
     if (!config.msgRetryCounterCache && msgRetryCache.close) {
       msgRetryCache.close();
     }
@@ -1566,6 +1945,8 @@ const makeMessagesRecvSocket = (config) => {
       callOfferCache.close();
     }
     identityAssertDebounce.close();
+  });
+  registerConnectionEndHandler(() => {
     sendActiveReceipts = false;
   });
   async function pruneExpiredTcTokens() {
@@ -1628,8 +2009,10 @@ const makeMessagesRecvSocket = (config) => {
     sendMessageAck,
     sendRetryRequest,
     rejectCall,
+    setCallStanzaHandler,
     fetchMessageHistory,
     requestPlaceholderResend,
+    importGroupHistoryBundle,
     messageRetryManager
   };
 };

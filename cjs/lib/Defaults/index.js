@@ -1,4 +1,3 @@
-"use strict";
 var __create = Object.create;
 var __defProp = Object.defineProperty;
 var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
@@ -39,12 +38,15 @@ __export(Defaults_exports, {
   HISTORY_SYNC_PAUSED_TIMEOUT_MS: () => HISTORY_SYNC_PAUSED_TIMEOUT_MS,
   INITIAL_PREKEY_COUNT: () => INITIAL_PREKEY_COUNT,
   KEY_BUNDLE_TYPE: () => KEY_BUNDLE_TYPE,
+  MEDIA_HKDF_INFO_OVERRIDES: () => MEDIA_HKDF_INFO_OVERRIDES,
   MEDIA_HKDF_KEY_MAPPING: () => MEDIA_HKDF_KEY_MAPPING,
   MEDIA_KEYS: () => MEDIA_KEYS,
   MEDIA_PATH_MAP: () => MEDIA_PATH_MAP,
   MIN_PREKEY_COUNT: () => MIN_PREKEY_COUNT,
   NOISE_MODE: () => NOISE_MODE,
   NOISE_WA_HEADER: () => NOISE_WA_HEADER,
+  OFFLINE_BATCH_DEBOUNCE_MS: () => OFFLINE_BATCH_DEBOUNCE_MS,
+  OFFLINE_BATCH_SIZE: () => OFFLINE_BATCH_SIZE,
   PHONE_CONNECTION_CB: () => PHONE_CONNECTION_CB,
   PLACEHOLDER_MAX_AGE_SECONDS: () => PLACEHOLDER_MAX_AGE_SECONDS,
   PROCESSABLE_HISTORY_TYPES: () => PROCESSABLE_HISTORY_TYPES,
@@ -61,53 +63,47 @@ __export(Defaults_exports, {
   WA_DEFAULT_EPHEMERAL: () => WA_DEFAULT_EPHEMERAL
 });
 module.exports = __toCommonJS(Defaults_exports);
-var import_WAProto = require("../../WAProto/index.js");
+var import_protococktail = require("../../vendor/protococktail.cjs");
+var import_binary = require("../../vendor/protococktail-binary.cjs");
 var import_libsignal = require("../Signal/libsignal.js");
 var import_browser_utils = require("../Utils/browser-utils.js");
 var import_logger = __toESM(require("../Utils/logger.js"));
 const version = [2, 3e3, 1058448691];
-/* versi-otomatis */
 let versiAktif = version;
 let terakhirCoba = 0;
 let terakhirBerhasil = 0;
 const lebihBaru = (a, b) => {
-    for (let i = 0; i < 3; i++) {
-        if (a[i] !== b[i]) {
-            return a[i] > b[i];
-        }
+  for (let i = 0; i < 3; i++) {
+    if (a[i] !== b[i]) {
+      return a[i] > b[i];
     }
-    return false;
+  }
+  return false;
 };
 const segarkanVersi = () => {
-    try {
-        if (/^(0|off|false|no)$/i.test(process.env.GXINZ_AUTO_VERSION ?? "")) {
-            return;
-        }
-        const sekarang = Date.now();
-        // jangan spam: coba lagi paling cepat 10 detik, kalau sudah berhasil tunggu 6 jam
-        if (sekarang - terakhirCoba < 10000 || sekarang - terakhirBerhasil < 6 * 3600 * 1000) {
-            return;
-        }
-        terakhirCoba = sekarang;
-        fetch("https://raw.githubusercontent.com/WhiskeySockets/Baileys/master/src/Defaults/index.ts", { signal: AbortSignal.timeout(4000) })
-            .then((r) => (r.ok ? r.text() : Promise.reject(new Error(String(r.status)))))
-            .then((teks) => {
-            const m = teks.match(/const version = \[(\d+),\s*(\d+),\s*(\d+)\]/);
-            if (!m) {
-                return;
-            }
-            const baru = [Number(m[1]), Number(m[2]), Number(m[3])];
-            terakhirBerhasil = Date.now();
-            // hanya terima yang lebih baru dari yang sekarang, jadi tidak bisa diturunkan
-            if (baru[0] === 2 && lebihBaru(baru, versiAktif)) {
-                versiAktif = baru;
-            }
-        })
-            .catch(() => { });
+  try {
+    if (/^(0|off|false|no)$/i.test(process.env.GXINZ_AUTO_VERSION ?? "")) {
+      return;
     }
-    catch {
-        // fetch tidak ada atau error lain: pakai versi bawaan saja
+    const sekarang = Date.now();
+    if (sekarang - terakhirCoba < 1e4 || sekarang - terakhirBerhasil < 6 * 3600 * 1e3) {
+      return;
     }
+    terakhirCoba = sekarang;
+    fetch("https://raw.githubusercontent.com/WhiskeySockets/Baileys/master/src/Defaults/index.ts", { signal: AbortSignal.timeout(4e3) }).then((r) => r.ok ? r.text() : Promise.reject(new Error(String(r.status)))).then((teks) => {
+      const m = teks.match(/const version = \[(\d+),\s*(\d+),\s*(\d+)\]/);
+      if (!m) {
+        return;
+      }
+      const baru = [Number(m[1]), Number(m[2]), Number(m[3])];
+      terakhirBerhasil = Date.now();
+      if (baru[0] === 2 && lebihBaru(baru, versiAktif)) {
+        versiAktif = baru;
+      }
+    }).catch(() => {
+    });
+  } catch {
+  }
 };
 segarkanVersi();
 const UNAUTHORIZED_CODES = [401, 403, 419];
@@ -125,7 +121,7 @@ const WA_DEFAULT_EPHEMERAL = 7 * 24 * 60 * 60;
 const STATUS_EXPIRY_SECONDS = 24 * 60 * 60;
 const PLACEHOLDER_MAX_AGE_SECONDS = 14 * 24 * 60 * 60;
 const NOISE_MODE = "Noise_XX_25519_AESGCM_SHA256\0\0\0\0";
-const DICT_VERSION = 3;
+const DICT_VERSION = import_binary.dictVersion;
 const KEY_BUNDLE_TYPE = Buffer.from([5]);
 const NOISE_WA_HEADER = Buffer.from([87, 65, 6, DICT_VERSION]);
 const URL_REGEX = /https:\/\/(?![^:@\/\s]+:[^:@\/\s]+@)[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}(:\d+)?(\/[^\s]*)?/g;
@@ -135,13 +131,13 @@ const WA_CERT_DETAILS = {
   PUBLIC_KEY: Buffer.from("142375574d0a587166aae71ebe516437c4a28b73e3695c6ce1f7f9545da8ee6b", "hex")
 };
 const PROCESSABLE_HISTORY_TYPES = [
-  import_WAProto.proto.HistorySync.HistorySyncType.INITIAL_BOOTSTRAP,
-  import_WAProto.proto.HistorySync.HistorySyncType.PUSH_NAME,
-  import_WAProto.proto.HistorySync.HistorySyncType.RECENT,
-  import_WAProto.proto.HistorySync.HistorySyncType.FULL,
-  import_WAProto.proto.HistorySync.HistorySyncType.ON_DEMAND,
-  import_WAProto.proto.HistorySync.HistorySyncType.NON_BLOCKING_DATA,
-  import_WAProto.proto.HistorySync.HistorySyncType.INITIAL_STATUS_V3
+  import_protococktail.proto.HistorySync.HistorySyncType.INITIAL_BOOTSTRAP,
+  import_protococktail.proto.HistorySync.HistorySyncType.PUSH_NAME,
+  import_protococktail.proto.HistorySync.HistorySyncType.RECENT,
+  import_protococktail.proto.HistorySync.HistorySyncType.FULL,
+  import_protococktail.proto.HistorySync.HistorySyncType.ON_DEMAND,
+  import_protococktail.proto.HistorySync.HistorySyncType.NON_BLOCKING_DATA,
+  import_protococktail.proto.HistorySync.HistorySyncType.INITIAL_STATUS_V3
 ];
 const DEFAULT_CACHE_TTLS = {
   SIGNAL_STORE: 5 * 60,
@@ -155,8 +151,8 @@ const DEFAULT_CACHE_TTLS = {
 };
 const DEFAULT_CONNECTION_CONFIG = {
   get version() {
-      segarkanVersi();
-      return versiAktif;
+    segarkanVersi();
+    return versiAktif;
   },
   browser: import_browser_utils.Browsers.macOS("Chrome"),
   waWebSocketUrl: "wss://web.whatsapp.com/ws/chat",
@@ -174,7 +170,7 @@ const DEFAULT_CONNECTION_CONFIG = {
   syncFullHistory: false,
   patchMessageBeforeSending: (msg) => msg,
   shouldSyncHistoryMessage: ({ syncType }) => {
-    return syncType !== import_WAProto.proto.HistorySync.HistorySyncType.FULL;
+    return syncType !== import_protococktail.proto.HistorySync.HistorySyncType.FULL;
   },
   shouldIgnoreJid: () => false,
   linkPreviewImageThumbnailWidth: 192,
@@ -202,7 +198,8 @@ const MEDIA_PATH_MAP = {
   "product-catalog-image": "/product/image",
   "md-app-state": "",
   "md-msg-hist": "/mms/md-app-state",
-  "biz-cover-photo": "/pps/biz-cover-photo"
+  "biz-cover-photo": "/pps/biz-cover-photo",
+  "group-history": "/mms/group-history"
 };
 const MEDIA_HKDF_KEY_MAPPING = {
   audio: "Audio",
@@ -223,11 +220,18 @@ const MEDIA_HKDF_KEY_MAPPING = {
   "product-catalog-image": "",
   "payment-bg-image": "Payment Background",
   ptv: "Video",
-  "biz-cover-photo": "Image"
+  "biz-cover-photo": "Image",
+  /** group message history bundle; its HKDF info is this exact string, see MEDIA_HKDF_INFO_OVERRIDES */
+  "group-history": "Group History"
+};
+const MEDIA_HKDF_INFO_OVERRIDES = {
+  "group-history": "Group History"
 };
 const MEDIA_KEYS = Object.keys(MEDIA_PATH_MAP);
 const HISTORY_SYNC_PAUSED_TIMEOUT_MS = 12e4;
 const MIN_PREKEY_COUNT = 5;
+const OFFLINE_BATCH_SIZE = 100;
+const OFFLINE_BATCH_DEBOUNCE_MS = 100;
 const INITIAL_PREKEY_COUNT = 812;
 const UPLOAD_TIMEOUT = 3e4;
 const TimeMs = {
@@ -249,12 +253,15 @@ const TimeMs = {
   HISTORY_SYNC_PAUSED_TIMEOUT_MS,
   INITIAL_PREKEY_COUNT,
   KEY_BUNDLE_TYPE,
+  MEDIA_HKDF_INFO_OVERRIDES,
   MEDIA_HKDF_KEY_MAPPING,
   MEDIA_KEYS,
   MEDIA_PATH_MAP,
   MIN_PREKEY_COUNT,
   NOISE_MODE,
   NOISE_WA_HEADER,
+  OFFLINE_BATCH_DEBOUNCE_MS,
+  OFFLINE_BATCH_SIZE,
   PHONE_CONNECTION_CB,
   PLACEHOLDER_MAX_AGE_SECONDS,
   PROCESSABLE_HISTORY_TYPES,

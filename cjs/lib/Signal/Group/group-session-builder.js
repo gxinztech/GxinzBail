@@ -1,4 +1,3 @@
-"use strict";
 var __create = Object.create;
 var __defProp = Object.defineProperty;
 var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
@@ -31,6 +30,7 @@ __export(group_session_builder_exports, {
   GroupSessionBuilder: () => GroupSessionBuilder
 });
 module.exports = __toCommonJS(group_session_builder_exports);
+var import_legacy_crypto = require("./legacy-crypto.js");
 var keyhelper = __toESM(require("./keyhelper.js"));
 var import_sender_key_distribution_message = require("./sender-key-distribution-message.js");
 var import_sender_key_name = require("./sender-key-name.js");

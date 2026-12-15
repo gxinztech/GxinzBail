@@ -1,4 +1,3 @@
-"use strict";
 var __defProp = Object.defineProperty;
 var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
 var __getOwnPropNames = Object.getOwnPropertyNames;
@@ -102,20 +101,20 @@ class LIDMappingStore {
       this.mappingCache.set(`lid:${lidUser}`, pnUser);
     }
   }
-  async getLIDForPN(pn) {
-    return (await this.getLIDsForPNs([pn]))?.[0]?.lid || null;
+  async getLIDForPN(pn, options) {
+    return (await this.getLIDsForPNs([pn], options))?.[0]?.lid || null;
   }
-  async getLIDsForPNs(pns) {
+  async getLIDsForPNs(pns, options) {
     if (pns.length === 0)
       return null;
     const sortedPns = [...new Set(pns)].sort();
-    const cacheKey = sortedPns.join(",");
+    const cacheKey = `${options?.useUSync === false ? "local:" : "lookup:"}${sortedPns.join(",")}`;
     const inflight = this.inflightLIDLookups.get(cacheKey);
     if (inflight) {
       this.logger.trace(`Coalescing getLIDsForPNs request for ${sortedPns.length} PNs`);
       return inflight;
     }
-    const promise = this._getLIDsForPNsImpl(pns);
+    const promise = this._getLIDsForPNsImpl(pns, options?.useUSync !== false);
     this.inflightLIDLookups.set(cacheKey, promise);
     try {
       return await promise;
@@ -123,7 +122,7 @@ class LIDMappingStore {
       this.inflightLIDLookups.delete(cacheKey);
     }
   }
-  async _getLIDsForPNsImpl(pns) {
+  async _getLIDsForPNsImpl(pns, useUSync) {
     const usyncFetch = {};
     const successfulPairs = {};
     const pending = [];
@@ -188,7 +187,7 @@ class LIDMappingStore {
         }
       }
     }
-    if (Object.keys(usyncFetch).length > 0) {
+    if (useUSync && Object.keys(usyncFetch).length > 0) {
       const result = await this.pnToLIDFunc?.(Object.keys(usyncFetch));
       if (result && result.length > 0) {
         await this.storeLIDPNMappings(result);

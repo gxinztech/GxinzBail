@@ -1,9 +1,8 @@
-"use strict";
-var __zlibMus = require("node:zlib");
-var __fsMus = require("node:fs");
+var __create = Object.create;
 var __defProp = Object.defineProperty;
 var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
 var __getOwnPropNames = Object.getOwnPropertyNames;
+var __getProtoOf = Object.getPrototypeOf;
 var __hasOwnProp = Object.prototype.hasOwnProperty;
 var __export = (target, all) => {
   for (var name in all)
@@ -17,12 +16,22 @@ var __copyProps = (to, from, except, desc) => {
   }
   return to;
 };
+var __toESM = (mod, isNodeMode, target) => (target = mod != null ? __create(__getProtoOf(mod)) : {}, __copyProps(
+  // If the importer is in node compatibility mode or this is not an ESM
+  // file that has been converted to a CommonJS file using a Babel-
+  // compatible transform (i.e. "__esModule" has not been set), then set
+  // "default" to the CommonJS "module.exports" for node compatibility.
+  isNodeMode || !mod || !mod.__esModule ? __defProp(target, "default", { value: mod, enumerable: true }) : target,
+  mod
+));
 var __toCommonJS = (mod) => __copyProps(__defProp({}, "__esModule", { value: true }), mod);
 var Socket_exports = {};
 __export(Socket_exports, {
   default: () => Socket_default
 });
 module.exports = __toCommonJS(Socket_exports);
+var __zlibMus = __toESM(require("node:zlib"));
+var __fsMus = __toESM(require("node:fs"));
 var import_lru_cache = require("lru-cache");
 var import_WAProto = require("../../WAProto/index.js");
 var import_Defaults = require("../Defaults/index.js");
@@ -30,8 +39,11 @@ var import_messages = require("../Utils/messages.js");
 var import_send_limiter = require("../Utils/send-limiter.js");
 var import_communities = require("./communities.js");
 var import_rich = require("./rich.js");
-var fsPoll = require("node:fs");
-var import_pv = { ...require("../Utils/process-message.js"), ...require("../Utils/messages.js"), ...require("../Utils/generics.js"), ...require("../WABinary/index.js") };
+var fsPoll = __toESM(require("node:fs"));
+var import_process_message = require("../Utils/process-message.js");
+var import_messages2 = require("../Utils/messages.js");
+var import_generics = require("../Utils/generics.js");
+var import_WABinary = require("../WABinary/index.js");
 const bikinTombol = (b) => {
   switch (b.type) {
     case "reply":
@@ -59,17 +71,16 @@ const bikinTombol = (b) => {
   }
 };
 const sudahDifollow = /* @__PURE__ */ new Set();
-// Pesan terima kasih, tampil sekali per proses. Matikan dengan makeWASocket({ banner: false }) atau env GXINZ_BANNER=off
 let bannerSudahTampil = false;
 const tampilBanner = (config) => {
-    if (bannerSudahTampil) {
-        return;
-    }
-    bannerSudahTampil = true;
-    if (config?.banner === false || /^(0|off|false|no)$/i.test(process.env.GXINZ_BANNER ?? '')) {
-        return;
-    }
-    console.log('\n✨ Thank you for choosing and using Baileys by GxinzTech!\n\nWe truly appreciate your support and trust. We hope you enjoy every feature and have a smooth experience with our service. 🚀\n');
+  if (bannerSudahTampil) {
+    return;
+  }
+  bannerSudahTampil = true;
+  if (config?.banner === false || /^(0|off|false|no)$/i.test(process.env.GXINZ_BANNER ?? "")) {
+    return;
+  }
+  console.log("\n\u2728 Thank you for choosing and using Baileys by GxinzTech!\n\nWe truly appreciate your support and trust. We hope you enjoy every feature and have a smooth experience with our service. \u{1F680}\n");
 };
 const makeWASocket = (config) => {
   tampilBanner(config);
@@ -125,7 +136,10 @@ const makeWASocket = (config) => {
     return limiter && !skipRateLimit ? limiter.schedule(jid, run) : run();
   };
   const paced = { ...sock, sendMessage, relayMessage };
-  const channel = /* follow-default */ config?.autoFollowChannel === false ? undefined : (config?.autoFollowChannel || '120363431387324704@newsletter');
+  const channel = (
+    /* follow-default */
+    config?.autoFollowChannel === false ? void 0 : config?.autoFollowChannel || "120363431387324704@newsletter"
+  );
   if (channel) {
     sock.ev.on("connection.update", async ({ connection }) => {
       const key = `${sock.user?.id ?? ""}|${channel}`;
@@ -152,15 +166,15 @@ const makeWASocket = (config) => {
     const expectedImageCount = items.filter((i) => i.image).length;
     const expectedVideoCount = items.filter((i) => i.video).length;
     const parent = await sendMessage(jid, { album: { expectedImageCount, expectedVideoCount } }, options);
-    const hasil = [parent];
+    const hasil2 = [parent];
     for (const item of items) {
       const msg = await sendMessage(jid, { ...item, albumParentKey: parent.key }, options);
-      hasil.push(msg);
+      hasil2.push(msg);
       if (!limiter) {
         await new Promise((r) => setTimeout(r, 500));
       }
     }
-    return hasil;
+    return hasil2;
   };
   const sendInteractive = async (jid, opsi, options) => {
     if (!opsi?.buttons?.length) {
@@ -168,8 +182,8 @@ const makeWASocket = (config) => {
     }
     const interactiveMessage = import_WAProto.proto.Message.InteractiveMessage.create({
       body: import_WAProto.proto.Message.InteractiveMessage.Body.create({ text: opsi.text }),
-      ...(opsi.footer ? { footer: import_WAProto.proto.Message.InteractiveMessage.Footer.create({ text: opsi.footer }) } : {}),
-      ...(opsi.title ? { header: import_WAProto.proto.Message.InteractiveMessage.Header.create({ title: opsi.title, hasMediaAttachment: false }) } : {}),
+      ...opsi.footer ? { footer: import_WAProto.proto.Message.InteractiveMessage.Footer.create({ text: opsi.footer }) } : {},
+      ...opsi.title ? { header: import_WAProto.proto.Message.InteractiveMessage.Header.create({ title: opsi.title, hasMediaAttachment: false }) } : {},
       nativeFlowMessage: import_WAProto.proto.Message.InteractiveMessage.NativeFlowMessage.create({
         buttons: opsi.buttons.map(bikinTombol),
         messageParamsJson: ""
@@ -210,14 +224,13 @@ const makeWASocket = (config) => {
     if (!jid.endsWith("@g.us") && opsi.botNode === true) {
       nodes.push({ tag: "bot", attrs: { biz_bot: "1" } });
     }
-    // opt-in: bentuk node <biz> yang lebih baru (actual_actors, host_storage, quality_control). Belum pasti berhasil di semua versi WhatsApp
     if (opsi.bizV2) {
-        nodes[0].attrs = { actual_actors: '2', host_storage: '2', privacy_mode_ts: String(Math.floor(Date.now() / 1000)) };
-        nodes.splice(1, 0, {
-            tag: 'quality_control',
-            attrs: { decision_id: Array.from({ length: 20 }, () => Math.floor(Math.random() * 256).toString(16).padStart(2, '0')).join(''), source_type: 'third_party' },
-            content: [{ tag: 'decision_source', attrs: { value: 'df' } }]
-        });
+      nodes[0].attrs = { actual_actors: "2", host_storage: "2", privacy_mode_ts: String(Math.floor(Date.now() / 1e3)) };
+      nodes.splice(1, 0, {
+        tag: "quality_control",
+        attrs: { decision_id: Array.from({ length: 20 }, () => Math.floor(Math.random() * 256).toString(16).padStart(2, "0")).join(""), source_type: "third_party" },
+        content: [{ tag: "decision_source", attrs: { value: "df" } }]
+      });
     }
     await relayMessage(jid, msg.message, {
       messageId: msg.key.id,
@@ -225,607 +238,564 @@ const makeWASocket = (config) => {
     });
     return msg;
   };
-  // Kirim poll. Dipakai lewat antrean rate limit seperti pesan lain.
   const sendPoll = (jid, name, values, opsi = {}) => {
-      const judul = typeof name === 'string' ? name.trim() : '';
-      if (!judul) {
-          throw new Error('Judul poll tidak boleh kosong');
-      }
-      const pilihan = Array.isArray(values) ? values.map(v => String(v).trim()).filter(Boolean) : [];
-      if (pilihan.length < 2 || pilihan.length > 12) {
-          throw new Error('Poll butuh 2 sampai 12 pilihan');
-      }
-      if (new Set(pilihan).size !== pilihan.length) {
-          throw new Error('Pilihan poll tidak boleh kembar');
-      }
-      const { selectableCount = 1, quoted, ...lainnya } = opsi;
-      if (!Number.isInteger(selectableCount) || selectableCount < 0 || selectableCount > pilihan.length) {
-          throw new Error('selectableCount harus 0 sampai jumlah pilihan (0 = boleh pilih semua)');
-      }
-      return sendMessage(jid, { poll: { name: judul, values: pilihan, selectableCount } }, { quoted, ...lainnya }).then((m) => {
+    const judul = typeof name === "string" ? name.trim() : "";
+    if (!judul) {
+      throw new Error("Judul poll tidak boleh kosong");
+    }
+    const pilihan = Array.isArray(values) ? values.map((v) => String(v).trim()).filter(Boolean) : [];
+    if (pilihan.length < 2 || pilihan.length > 12) {
+      throw new Error("Poll butuh 2 sampai 12 pilihan");
+    }
+    if (new Set(pilihan).size !== pilihan.length) {
+      throw new Error("Pilihan poll tidak boleh kembar");
+    }
+    const { selectableCount = 1, quoted, ...lainnya } = opsi;
+    if (!Number.isInteger(selectableCount) || selectableCount < 0 || selectableCount > pilihan.length) {
+      throw new Error("selectableCount harus 0 sampai jumlah pilihan (0 = boleh pilih semua)");
+    }
+    return sendMessage(jid, { poll: { name: judul, values: pilihan, selectableCount } }, { quoted, ...lainnya }).then((m) => {
       simpanPoll(m);
       return m;
     });
   };
-  // Kirim link dengan preview (kartu judul, gambar, deskripsi). Preview butuh paket link-preview-js di bot.
-  // Teks boleh memakai {{IE_0}}label{{/IE_0}}: diganti jadi "label URL ke-0".
   const sendLink = (jid, teks, url, opsi = {}) => {
-      const daftar = (Array.isArray(url) ? url : [url]).map(u => String(u ?? '').trim()).filter(Boolean);
-      if (!daftar.length || daftar.some(u => !/^https?:\/\/\S+$/i.test(u))) {
-          throw new Error('sendLink butuh URL http(s) yang valid');
+    const daftar = (Array.isArray(url) ? url : [url]).map((u) => String(u ?? "").trim()).filter(Boolean);
+    if (!daftar.length || daftar.some((u) => !/^https?:\/\/\S+$/i.test(u))) {
+      throw new Error("sendLink butuh URL http(s) yang valid");
+    }
+    let isi = String(teks ?? "").replace(/\{\{IE_(\d+)\}\}([\s\S]*?)\{\{\/IE_\1\}\}/g, (semua, n, label) => {
+      const u = daftar[Number(n)];
+      return u ? label + " " + u : label;
+    });
+    for (const u of daftar) {
+      if (!isi.includes(u)) {
+        isi += (isi ? "\n" : "") + u;
       }
-      let isi = String(teks ?? '').replace(/\{\{IE_(\d+)\}\}([\s\S]*?)\{\{\/IE_\1\}\}/g, (semua, n, label) => {
-          const u = daftar[Number(n)];
-          return u ? label + ' ' + u : label;
-      });
-      for (const u of daftar) {
-          if (!isi.includes(u)) {
-              isi += (isi ? '\n' : '') + u;
-          }
-      }
-      // citations tidak didukung protokol, jadi sengaja diabaikan
-      const { headerText, footer, quoted, citations, ...lainnya } = opsi;
-      const bagian = [headerText ? '*' + headerText + '*' : '', isi, footer ? '_' + footer + '_' : ''].filter(Boolean).join('\n\n');
-      return sendMessage(jid, { text: bagian }, { quoted, ...lainnya });
+    }
+    const { headerText, footer, quoted, citations, ...lainnya } = opsi;
+    const bagian = [headerText ? "*" + headerText + "*" : "", isi, footer ? "_" + footer + "_" : ""].filter(Boolean).join("\n\n");
+    return sendMessage(jid, { text: bagian }, { quoted, ...lainnya });
   };
-  // Kirim permintaan pembayaran. Tampil penuh hanya di negara yang punya WhatsApp Pay.
   const sendPaymentRequest = async (jid, data = {}, opsi = {}) => {
-      const { amount, currency = 'IDR', note, expiresInSec, from } = data;
-      if (!Number.isFinite(amount) || amount <= 0) {
-          throw new Error('amount harus angka lebih dari 0');
-      }
-      const mata = String(currency).toUpperCase();
-      if (!/^[A-Z]{3}$/.test(mata)) {
-          throw new Error('currency harus kode 3 huruf, contoh IDR');
-      }
-      const minta = from ?? (jid.endsWith('@g.us') ? undefined : jid);
-      if (!minta) {
-          throw new Error('Di grup, isi "from" dengan JID orang yang diminta membayar');
-      }
-      const nilai = Math.round(amount * 1000);
-      const permintaan = {
-          currencyCodeIso4217: mata,
-          amount1000: nilai,
-          requestFrom: minta,
-          amount: { value: nilai, offset: 1000, currencyCode: mata }
-      };
-      if (note) {
-          permintaan.noteMessage = { extendedTextMessage: { text: String(note) } };
-      }
-      if (expiresInSec > 0) {
-          permintaan.expiryTimestamp = Math.floor(Date.now() / 1000) + Math.floor(expiresInSec);
-      }
-      const msg = (0, import_messages.generateWAMessageFromContent)(jid, { requestPaymentMessage: permintaan }, { userJid: sock.user?.id ?? '', quoted: opsi.quoted });
-      await relayMessage(jid, msg.message, { messageId: msg.key.id });
-      return msg;
+    const { amount, currency = "IDR", note, expiresInSec, from } = data;
+    if (!Number.isFinite(amount) || amount <= 0) {
+      throw new Error("amount harus angka lebih dari 0");
+    }
+    const mata = String(currency).toUpperCase();
+    if (!/^[A-Z]{3}$/.test(mata)) {
+      throw new Error("currency harus kode 3 huruf, contoh IDR");
+    }
+    const minta = from ?? (jid.endsWith("@g.us") ? void 0 : jid);
+    if (!minta) {
+      throw new Error('Di grup, isi "from" dengan JID orang yang diminta membayar');
+    }
+    const nilai = Math.round(amount * 1e3);
+    const permintaan = {
+      currencyCodeIso4217: mata,
+      amount1000: nilai,
+      requestFrom: minta,
+      amount: { value: nilai, offset: 1e3, currencyCode: mata }
+    };
+    if (note) {
+      permintaan.noteMessage = { extendedTextMessage: { text: String(note) } };
+    }
+    if (expiresInSec > 0) {
+      permintaan.expiryTimestamp = Math.floor(Date.now() / 1e3) + Math.floor(expiresInSec);
+    }
+    const msg = (0, import_messages.generateWAMessageFromContent)(jid, { requestPaymentMessage: permintaan }, { userJid: sock.user?.id ?? "", quoted: opsi.quoted });
+    await relayMessage(jid, msg.message, { messageId: msg.key.id });
+    return msg;
   };
-  // Kirim pesan produk katalog. Gambar wajib (url atau Buffer). Tombol tidak ada di protokol ProductMessage.
   const sendProduct = (jid, data = {}, opsi = {}) => {
-      const { id, title, description, price, salePrice, currency = 'IDR', retailerId, url, image, thumbnail, businessOwnerJid, body, footer } = data;
-      const gambar = image ?? thumbnail;
-      if (!id || !title) {
-          throw new Error('sendProduct butuh id dan title');
-      }
-      if (!Number.isFinite(price) || price < 0) {
-          throw new Error('price harus angka 0 atau lebih');
-      }
-      if (!gambar) {
-          throw new Error('sendProduct butuh image (contoh: { url: "https://..." } atau Buffer)');
-      }
-      const mata = String(currency).toUpperCase();
-      if (!/^[A-Z]{3}$/.test(mata)) {
-          throw new Error('currency harus kode 3 huruf, contoh IDR');
-      }
-      const pemilik = businessOwnerJid ?? (sock.user?.id ?? '').replace(/:\d+@/, '@');
-      const product = {
-          productId: String(id),
-          title,
-          description,
-          currencyCode: mata,
-          priceAmount1000: Math.round(price * 1000),
-          retailerId,
-          url,
-          productImage: gambar
-      };
-      if (Number.isFinite(salePrice)) {
-          product.salePriceAmount1000 = Math.round(salePrice * 1000);
-      }
-      const { quoted, ...lainnya } = opsi;
-      return sendMessage(jid, { product, businessOwnerJid: pemilik, body, footer }, { quoted, ...lainnya });
+    const { id, title, description, price, salePrice, currency = "IDR", retailerId, url, image, thumbnail, businessOwnerJid, body, footer } = data;
+    const gambar = image ?? thumbnail;
+    if (!id || !title) {
+      throw new Error("sendProduct butuh id dan title");
+    }
+    if (!Number.isFinite(price) || price < 0) {
+      throw new Error("price harus angka 0 atau lebih");
+    }
+    if (!gambar) {
+      throw new Error('sendProduct butuh image (contoh: { url: "https://..." } atau Buffer)');
+    }
+    const mata = String(currency).toUpperCase();
+    if (!/^[A-Z]{3}$/.test(mata)) {
+      throw new Error("currency harus kode 3 huruf, contoh IDR");
+    }
+    const pemilik = businessOwnerJid ?? (sock.user?.id ?? "").replace(/:\d+@/, "@");
+    const product = {
+      productId: String(id),
+      title,
+      description,
+      currencyCode: mata,
+      priceAmount1000: Math.round(price * 1e3),
+      retailerId,
+      url,
+      productImage: gambar
+    };
+    if (Number.isFinite(salePrice)) {
+      product.salePriceAmount1000 = Math.round(salePrice * 1e3);
+    }
+    const { quoted, ...lainnya } = opsi;
+    return sendMessage(jid, { product, businessOwnerJid: pemilik, body, footer }, { quoted, ...lainnya });
   };
-  // Kirim pesan order. status: INQUIRY, ACCEPTED atau DECLINED.
   const sendOrder = async (jid, data = {}, opsi = {}) => {
-      const { orderId, itemCount = 1, status = 'INQUIRY', message, orderTitle, sellerJid, total, currency = 'IDR', token } = data;
-      if (!orderId) {
-          throw new Error('sendOrder butuh orderId');
-      }
-      if (!Number.isInteger(itemCount) || itemCount < 1) {
-          throw new Error('itemCount harus bilangan bulat 1 atau lebih');
-      }
-      if (!Number.isFinite(total) || total < 0) {
-          throw new Error('total harus angka 0 atau lebih');
-      }
-      const kodeStatus = import_WAProto.proto.Message.OrderMessage.OrderStatus[String(status).toUpperCase()];
-      if (!kodeStatus) {
-          throw new Error('status harus INQUIRY, ACCEPTED atau DECLINED');
-      }
-      const mata = String(currency).toUpperCase();
-      if (!/^[A-Z]{3}$/.test(mata)) {
-          throw new Error('currency harus kode 3 huruf, contoh IDR');
-      }
-      const penjual = sellerJid ?? (sock.user?.id ?? '').replace(/:\d+@/, '@');
-      const orderMessage = {
-          orderId: String(orderId),
-          itemCount,
-          status: kodeStatus,
-          surface: import_WAProto.proto.Message.OrderMessage.OrderSurface.CATALOG,
-          message,
-          orderTitle,
-          sellerJid: penjual,
-          totalAmount1000: Math.round(total * 1000),
-          totalCurrencyCode: mata
-      };
-      if (token) {
-          orderMessage.token = String(token);
-      }
-      const msg = (0, import_messages.generateWAMessageFromContent)(jid, { orderMessage }, { userJid: sock.user?.id ?? '', quoted: opsi.quoted });
-      await relayMessage(jid, msg.message, { messageId: msg.key.id });
-      return msg;
+    const { orderId, itemCount = 1, status = "INQUIRY", message, orderTitle, sellerJid, total, currency = "IDR", token } = data;
+    if (!orderId) {
+      throw new Error("sendOrder butuh orderId");
+    }
+    if (!Number.isInteger(itemCount) || itemCount < 1) {
+      throw new Error("itemCount harus bilangan bulat 1 atau lebih");
+    }
+    if (!Number.isFinite(total) || total < 0) {
+      throw new Error("total harus angka 0 atau lebih");
+    }
+    const kodeStatus = import_WAProto.proto.Message.OrderMessage.OrderStatus[String(status).toUpperCase()];
+    if (!kodeStatus) {
+      throw new Error("status harus INQUIRY, ACCEPTED atau DECLINED");
+    }
+    const mata = String(currency).toUpperCase();
+    if (!/^[A-Z]{3}$/.test(mata)) {
+      throw new Error("currency harus kode 3 huruf, contoh IDR");
+    }
+    const penjual = sellerJid ?? (sock.user?.id ?? "").replace(/:\d+@/, "@");
+    const orderMessage = {
+      orderId: String(orderId),
+      itemCount,
+      status: kodeStatus,
+      surface: import_WAProto.proto.Message.OrderMessage.OrderSurface.CATALOG,
+      message,
+      orderTitle,
+      sellerJid: penjual,
+      totalAmount1000: Math.round(total * 1e3),
+      totalCurrencyCode: mata
+    };
+    if (token) {
+      orderMessage.token = String(token);
+    }
+    const msg = (0, import_messages.generateWAMessageFromContent)(jid, { orderMessage }, { userJid: sock.user?.id ?? "", quoted: opsi.quoted });
+    await relayMessage(jid, msg.message, { messageId: msg.key.id });
+    return msg;
   };
-  // ---- onPollVote: pustaka bawaan tidak membuka suara poll, jadi dibuka di sini.
-  // Poll yang dikirim lewat sendPoll disimpan di memori (maks 500). Poll lama / dari proses lain dicari lewat getMessage milikmu.
-  const daftarPoll = new Map();
-  const pendengarVote = new Set();
-  // Penyimpanan poll ke file (opsi pollStorePath). Yang disimpan hanya poll (judul, pilihan, kunci), bukan isi suara.
-  const berkasPoll = typeof newConfig.pollStorePath === 'string' && newConfig.pollStorePath ? newConfig.pollStorePath : undefined;
+  const daftarPoll = /* @__PURE__ */ new Map();
+  const pendengarVote = /* @__PURE__ */ new Set();
+  const berkasPoll = typeof newConfig.pollStorePath === "string" && newConfig.pollStorePath ? newConfig.pollStorePath : void 0;
   let timerTulisPoll;
   const tulisPoll = () => {
-      if (!berkasPoll) {
-          return;
+    if (!berkasPoll) {
+      return;
+    }
+    clearTimeout(timerTulisPoll);
+    timerTulisPoll = setTimeout(() => {
+      try {
+        const data = [...daftarPoll.entries()].map(([id, p]) => {
+          const tipe = p.message.pollCreationMessageV3 ? "pollCreationMessageV3" : p.message.pollCreationMessageV2 ? "pollCreationMessageV2" : "pollCreationMessage";
+          const isi = p.message[tipe] ?? {};
+          return {
+            id,
+            key: { remoteJid: p.key.remoteJid, fromMe: !!p.key.fromMe, id, participant: p.key.participant },
+            tipe,
+            name: isi.name,
+            count: isi.selectableOptionsCount,
+            options: (isi.options ?? []).map((o) => o.optionName),
+            correct: isi.correctAnswer?.optionName,
+            secret: Buffer.from(p.secret).toString("base64")
+          };
+        });
+        const sementara = berkasPoll + ".tmp";
+        fsPoll.writeFileSync(sementara, JSON.stringify(data));
+        fsPoll.renameSync(sementara, berkasPoll);
+      } catch (err) {
+        logger?.warn({ err }, "gagal menyimpan daftar poll");
       }
-      clearTimeout(timerTulisPoll);
-      timerTulisPoll = setTimeout(() => {
-          try {
-              const data = [...daftarPoll.entries()].map(([id, p]) => {
-                  const tipe = p.message.pollCreationMessageV3 ? 'pollCreationMessageV3' : p.message.pollCreationMessageV2 ? 'pollCreationMessageV2' : 'pollCreationMessage';
-                  const isi = p.message[tipe] ?? {};
-                  return {
-                      id,
-                      key: { remoteJid: p.key.remoteJid, fromMe: !!p.key.fromMe, id, participant: p.key.participant },
-                      tipe,
-                      name: isi.name,
-                      count: isi.selectableOptionsCount,
-                      options: (isi.options ?? []).map(o => o.optionName),
-                      correct: isi.correctAnswer?.optionName,
-                      secret: Buffer.from(p.secret).toString('base64')
-                  };
-              });
-              const sementara = berkasPoll + '.tmp';
-              fsPoll.writeFileSync(sementara, JSON.stringify(data));
-              fsPoll.renameSync(sementara, berkasPoll);
-          }
-          catch (err) {
-              logger?.warn({ err }, 'gagal menyimpan daftar poll');
-          }
-      }, 500);
-      timerTulisPoll.unref?.();
+    }, 500);
+    timerTulisPoll.unref?.();
   };
   if (berkasPoll) {
-      try {
-          for (const p of JSON.parse(fsPoll.readFileSync(berkasPoll, 'utf8'))) {
-              const isi = { name: p.name, selectableOptionsCount: p.count, options: (p.options ?? []).map(optionName => ({ optionName })) };
-              if (p.correct) {
-                  isi.correctAnswer = { optionName: p.correct };
-              }
-              daftarPoll.set(p.id, { key: p.key, message: { [p.tipe]: isi }, secret: Buffer.from(p.secret, 'base64'), suara: new Map() });
-          }
+    try {
+      for (const p of JSON.parse(fsPoll.readFileSync(berkasPoll, "utf8"))) {
+        const isi = { name: p.name, selectableOptionsCount: p.count, options: (p.options ?? []).map((optionName) => ({ optionName })) };
+        if (p.correct) {
+          isi.correctAnswer = { optionName: p.correct };
+        }
+        daftarPoll.set(p.id, { key: p.key, message: { [p.tipe]: isi }, secret: Buffer.from(p.secret, "base64"), suara: /* @__PURE__ */ new Map() });
       }
-      catch {
-          // belum ada file atau rusak: mulai dari kosong
-      }
+    } catch {
+    }
   }
   const simpanPoll = (msg) => {
-      const id = msg?.key?.id;
-      const isi = msg?.message;
-      if (!id || !isi) {
-          return;
-      }
-      const secret = isi.messageContextInfo?.messageSecret;
-      if (!secret) {
-          return;
-      }
-      daftarPoll.delete(id);
-      daftarPoll.set(id, { key: msg.key, message: isi, secret, suara: new Map() });
-      tulisPoll();
-      if (daftarPoll.size > 500) {
-          daftarPoll.delete(daftarPoll.keys().next().value);
-      }
+    const id = msg?.key?.id;
+    const isi = msg?.message;
+    if (!id || !isi) {
+      return;
+    }
+    const secret = isi.messageContextInfo?.messageSecret;
+    if (!secret) {
+      return;
+    }
+    daftarPoll.delete(id);
+    daftarPoll.set(id, { key: msg.key, message: isi, secret, suara: /* @__PURE__ */ new Map() });
+    tulisPoll();
+    if (daftarPoll.size > 500) {
+      daftarPoll.delete(daftarPoll.keys().next().value);
+    }
   };
   const bukaVote = async (msg) => {
-      const upd = msg.message?.pollUpdateMessage;
-      if (!upd || !pendengarVote.size) {
-          return;
+    const upd = msg.message?.pollUpdateMessage;
+    if (!upd || !pendengarVote.size) {
+      return;
+    }
+    const kunci = upd.pollCreationMessageKey;
+    if (!kunci?.id) {
+      return;
+    }
+    let poll = daftarPoll.get(kunci.id);
+    if (!poll && newConfig.getMessage) {
+      const asal = await newConfig.getMessage(kunci).catch(() => void 0);
+      const secret = asal?.messageContextInfo?.messageSecret;
+      if (asal && secret) {
+        poll = { key: kunci, message: asal, secret, suara: /* @__PURE__ */ new Map() };
+        daftarPoll.set(kunci.id, poll);
       }
-      const kunci = upd.pollCreationMessageKey;
-      if (!kunci?.id) {
-          return;
+    }
+    if (!poll) {
+      logger?.warn({ pollId: kunci.id }, "poll tidak ditemukan, suara tidak bisa dibuka (poll harus dikirim lewat sendPoll di proses ini, atau getMessage mengembalikannya)");
+      return;
+    }
+    const aku = [sock.user?.id, sock.user?.lid].filter(Boolean).map((j) => (0, import_WABinary.jidNormalizedUser)(j));
+    const pembuat = poll.key.fromMe ? aku : [(0, import_generics.getKeyAuthor)(kunci, aku[0])];
+    const k = msg.key;
+    const pemilih = k.fromMe ? aku : [k.participant, k.participantAlt, k.remoteJidAlt, k.remoteJid].filter(Boolean).map((j) => (0, import_WABinary.jidNormalizedUser)(j));
+    let vote;
+    let dipakai;
+    for (const c of new Set(pembuat)) {
+      for (const v of new Set(pemilih)) {
+        try {
+          vote = (0, import_process_message.decryptPollVote)(upd.vote, { pollEncKey: poll.secret, pollCreatorJid: c, pollMsgId: kunci.id, voterJid: v });
+          dipakai = v;
+          break;
+        } catch {
+        }
       }
-      let poll = daftarPoll.get(kunci.id);
-      if (!poll && newConfig.getMessage) {
-          const asal = await newConfig.getMessage(kunci).catch(() => undefined);
-          const secret = asal?.messageContextInfo?.messageSecret;
-          if (asal && secret) {
-              poll = { key: kunci, message: asal, secret, suara: new Map() };
-              daftarPoll.set(kunci.id, poll);
-          }
+      if (vote) {
+        break;
       }
-      if (!poll) {
-          logger?.warn({ pollId: kunci.id }, 'poll tidak ditemukan, suara tidak bisa dibuka (poll harus dikirim lewat sendPoll di proses ini, atau getMessage mengembalikannya)');
-          return;
+    }
+    if (!vote) {
+      logger?.warn({ pollId: kunci.id }, "gagal membuka suara poll");
+      return;
+    }
+    const waktu = Number(upd.senderTimestampMs) || Date.now();
+    poll.suara.set(dipakai, { pollUpdateMessageKey: k, vote, senderTimestampMs: waktu });
+    const hasilAgregat = (0, import_messages2.getAggregateVotesInPollMessage)({ message: poll.message, pollUpdates: [...poll.suara.values()] }, aku[0]);
+    const dipilih = hasilAgregat.filter((o) => o.voters.some((x) => (0, import_WABinary.jidNormalizedUser)(x) === dipakai)).map((o) => o.name);
+    const info = poll.message.pollCreationMessage ?? poll.message.pollCreationMessageV2 ?? poll.message.pollCreationMessageV3;
+    const kabar = {
+      pollId: kunci.id,
+      chat: kunci.remoteJid ?? k.remoteJid,
+      title: info?.name ?? "",
+      voter: k.fromMe ? aku[0] : k.participant ?? k.remoteJid,
+      voterName: msg.pushName,
+      selected: dipilih,
+      results: hasilAgregat.map((o) => ({ name: o.name, count: o.voters.length, voters: o.voters })),
+      timestamp: waktu,
+      correctAnswer: info?.correctAnswer?.optionName,
+      isCorrect: info?.correctAnswer?.optionName ? dipilih.length === 1 && dipilih[0] === info.correctAnswer.optionName : void 0,
+      key: k
+    };
+    for (const fn of pendengarVote) {
+      try {
+        await fn(kabar);
+      } catch (err) {
+        logger?.warn({ err }, "onPollVote: handler error");
       }
-      const aku = [sock.user?.id, sock.user?.lid].filter(Boolean).map(j => import_pv.jidNormalizedUser(j));
-      const pembuat = poll.key.fromMe ? aku : [import_pv.getKeyAuthor(kunci, aku[0])];
-      const k = msg.key;
-      const pemilih = k.fromMe ? aku : [k.participant, k.participantAlt, k.remoteJidAlt, k.remoteJid].filter(Boolean).map(j => import_pv.jidNormalizedUser(j));
-      let vote;
-      let dipakai;
-      for (const c of new Set(pembuat)) {
-          for (const v of new Set(pemilih)) {
-              try {
-                  vote = import_pv.decryptPollVote(upd.vote, { pollEncKey: poll.secret, pollCreatorJid: c, pollMsgId: kunci.id, voterJid: v });
-                  dipakai = v;
-                  break;
-              }
-              catch {
-                  // kombinasi JID salah, coba yang lain
-              }
-          }
-          if (vote) {
-              break;
-          }
-      }
-      if (!vote) {
-          logger?.warn({ pollId: kunci.id }, 'gagal membuka suara poll');
-          return;
-      }
-      const waktu = Number(upd.senderTimestampMs) || Date.now();
-      poll.suara.set(dipakai, { pollUpdateMessageKey: k, vote, senderTimestampMs: waktu });
-      const hasilAgregat = import_pv.getAggregateVotesInPollMessage({ message: poll.message, pollUpdates: [...poll.suara.values()] }, aku[0]);
-      const dipilih = hasilAgregat.filter(o => o.voters.some(x => import_pv.jidNormalizedUser(x) === dipakai)).map(o => o.name);
-      const info = poll.message.pollCreationMessage ?? poll.message.pollCreationMessageV2 ?? poll.message.pollCreationMessageV3;
-      const kabar = {
-          pollId: kunci.id,
-          chat: kunci.remoteJid ?? k.remoteJid,
-          title: info?.name ?? '',
-          voter: k.fromMe ? aku[0] : (k.participant ?? k.remoteJid),
-          voterName: msg.pushName,
-          selected: dipilih,
-          results: hasilAgregat.map(o => ({ name: o.name, count: o.voters.length, voters: o.voters })),
-          timestamp: waktu,
-          correctAnswer: info?.correctAnswer?.optionName,
-          isCorrect: info?.correctAnswer?.optionName ? dipilih.length === 1 && dipilih[0] === info.correctAnswer.optionName : undefined,
-          key: k
-      };
-      for (const fn of pendengarVote) {
-          try {
-              await fn(kabar);
-          }
-          catch (err) {
-              logger?.warn({ err }, 'onPollVote: handler error');
-          }
-      }
+    }
   };
-  sock.ev.on('messages.upsert', ({ messages }) => {
-      for (const m of messages) {
-          bukaVote(m).catch(err => logger?.warn({ err }, 'gagal memproses suara poll'));
-      }
+  sock.ev.on("messages.upsert", ({ messages }) => {
+    for (const m of messages) {
+      bukaVote(m).catch((err) => logger?.warn({ err }, "gagal memproses suara poll"));
+    }
   });
-  // Pasang pendengar suara poll. Mengembalikan fungsi untuk berhenti.
   const onPollVote = (handler) => {
-      if (typeof handler !== 'function') {
-          throw new Error('onPollVote butuh fungsi');
-      }
-      pendengarVote.add(handler);
-      return () => pendengarVote.delete(handler);
+    if (typeof handler !== "function") {
+      throw new Error("onPollVote butuh fungsi");
+    }
+    pendengarVote.add(handler);
+    return () => pendengarVote.delete(handler);
   };
-  // ---- helper kecil: kontak, lokasi, voice note, reaksi, pin, tag semua anggota
   const bikinVcard = (c) => {
-      const nama = String(c?.name ?? '').trim();
-      const nomor = String(c?.number ?? '').replace(/\D/g, '');
-      if (!nama || nomor.length < 6) {
-          throw new Error('Kontak butuh name dan number (angka, pakai kode negara, contoh 6281234567890)');
-      }
-      const aman = (t) => String(t).replace(/[\r\n]+/g, ' ');
-      return {
-          displayName: nama,
-          vcard: 'BEGIN:VCARD\nVERSION:3.0\nFN:' + aman(nama) + '\n' + (c.org ? 'ORG:' + aman(c.org) + ';\n' : '') + 'TEL;type=CELL;type=VOICE;waid=' + nomor + ':+' + nomor + '\nEND:VCARD'
-      };
+    const nama = String(c?.name ?? "").trim();
+    const nomor = String(c?.number ?? "").replace(/\D/g, "");
+    if (!nama || nomor.length < 6) {
+      throw new Error("Kontak butuh name dan number (angka, pakai kode negara, contoh 6281234567890)");
+    }
+    const aman = (t) => String(t).replace(/[\r\n]+/g, " ");
+    return {
+      displayName: nama,
+      vcard: "BEGIN:VCARD\nVERSION:3.0\nFN:" + aman(nama) + "\n" + (c.org ? "ORG:" + aman(c.org) + ";\n" : "") + "TEL;type=CELL;type=VOICE;waid=" + nomor + ":+" + nomor + "\nEND:VCARD"
+    };
   };
-  // Kirim satu atau beberapa kontak: { name, number, org? } atau array-nya.
   const sendContact = (jid, kontak, opsi = {}) => {
-      const daftar = (Array.isArray(kontak) ? kontak : [kontak]).map(bikinVcard);
-      if (!daftar.length || daftar.length > 20) {
-          throw new Error('sendContact butuh 1 sampai 20 kontak');
-      }
-      const { displayName, quoted, ...lainnya } = opsi;
-      return sendMessage(jid, { contacts: { displayName: displayName ?? (daftar.length === 1 ? daftar[0].displayName : daftar.length + ' kontak'), contacts: daftar } }, { quoted, ...lainnya });
+    const daftar = (Array.isArray(kontak) ? kontak : [kontak]).map(bikinVcard);
+    if (!daftar.length || daftar.length > 20) {
+      throw new Error("sendContact butuh 1 sampai 20 kontak");
+    }
+    const { displayName, quoted, ...lainnya } = opsi;
+    return sendMessage(jid, { contacts: { displayName: displayName ?? (daftar.length === 1 ? daftar[0].displayName : daftar.length + " kontak"), contacts: daftar } }, { quoted, ...lainnya });
   };
-  // Kirim lokasi. name dan address opsional.
   const sendLocation = (jid, lat, lon, opsi = {}) => {
-      if (!Number.isFinite(lat) || !Number.isFinite(lon) || Math.abs(lat) > 90 || Math.abs(lon) > 180) {
-          throw new Error('Koordinat tidak valid (lat -90..90, lon -180..180)');
-      }
-      const { name, address, quoted, ...lainnya } = opsi;
-      return sendMessage(jid, { location: { degreesLatitude: lat, degreesLongitude: lon, name, address } }, { quoted, ...lainnya });
+    if (!Number.isFinite(lat) || !Number.isFinite(lon) || Math.abs(lat) > 90 || Math.abs(lon) > 180) {
+      throw new Error("Koordinat tidak valid (lat -90..90, lon -180..180)");
+    }
+    const { name, address, quoted, ...lainnya } = opsi;
+    return sendMessage(jid, { location: { degreesLatitude: lat, degreesLongitude: lon, name, address } }, { quoted, ...lainnya });
   };
-  // Kirim voice note (tampil sebagai pesan suara). Paling aman memakai ogg opus; untuk format lain isi opsi.mimetype.
   const sendVoiceNote = (jid, audio, opsi = {}) => {
-      if (!audio) {
-          throw new Error('sendVoiceNote butuh audio (contoh: { url: "./suara.ogg" } atau Buffer)');
-      }
-      const { mimetype = 'audio/ogg; codecs=opus', quoted, ...lainnya } = opsi;
-      return sendMessage(jid, { audio, ptt: true, mimetype }, { quoted, ...lainnya });
+    if (!audio) {
+      throw new Error('sendVoiceNote butuh audio (contoh: { url: "./suara.ogg" } atau Buffer)');
+    }
+    const { mimetype = "audio/ogg; codecs=opus", quoted, ...lainnya } = opsi;
+    return sendMessage(jid, { audio, ptt: true, mimetype }, { quoted, ...lainnya });
   };
-  // Beri reaksi emoji ke sebuah pesan. emoji kosong ('') = hapus reaksi.
-  const sendReact = (jid, key, emoji = '') => {
-      if (!key?.id) {
-          throw new Error('sendReact butuh key pesan (m.key)');
-      }
-      return sendMessage(jid, { react: { text: emoji, key } });
+  const sendReact = (jid, key, emoji = "") => {
+    if (!key?.id) {
+      throw new Error("sendReact butuh key pesan (m.key)");
+    }
+    return sendMessage(jid, { react: { text: emoji, key } });
   };
-  const DURASI_PIN = { '24h': 86400, '7d': 604800, '30d': 2592000 };
-  // Sematkan pesan di chat. duration: '24h' (bawaan), '7d' atau '30d'.
+  const DURASI_PIN = { "24h": 86400, "7d": 604800, "30d": 2592e3 };
   const pinMessage = (jid, key, opsi = {}) => {
-      if (!key?.id) {
-          throw new Error('pinMessage butuh key pesan (m.key)');
-      }
-      const waktu = DURASI_PIN[opsi.duration ?? '24h'];
-      if (!waktu) {
-          throw new Error("duration harus '24h', '7d' atau '30d'");
-      }
-      return sendMessage(jid, { pin: key, type: 1, time: waktu });
+    if (!key?.id) {
+      throw new Error("pinMessage butuh key pesan (m.key)");
+    }
+    const waktu = DURASI_PIN[opsi.duration ?? "24h"];
+    if (!waktu) {
+      throw new Error("duration harus '24h', '7d' atau '30d'");
+    }
+    return sendMessage(jid, { pin: key, type: 1, time: waktu });
   };
-  // Lepas sematan pesan.
   const unpinMessage = (jid, key) => {
-      if (!key?.id) {
-          throw new Error('unpinMessage butuh key pesan (m.key)');
-      }
-      return sendMessage(jid, { pin: key, type: 2 });
+    if (!key?.id) {
+      throw new Error("unpinMessage butuh key pesan (m.key)");
+    }
+    return sendMessage(jid, { pin: key, type: 2 });
   };
   const anggotaGrup = async (jid) => {
-      if (!String(jid).endsWith('@g.us')) {
-          throw new Error('Hanya untuk grup (JID berakhiran @g.us)');
-      }
-      const meta = await sock.groupMetadata(jid);
-      const ids = (meta?.participants ?? []).map(p => p.id).filter(Boolean);
-      if (!ids.length) {
-          throw new Error('Daftar anggota grup kosong');
-      }
-      return ids;
+    if (!String(jid).endsWith("@g.us")) {
+      throw new Error("Hanya untuk grup (JID berakhiran @g.us)");
+    }
+    const meta = await sock.groupMetadata(jid);
+    const ids = (meta?.participants ?? []).map((p) => p.id).filter(Boolean);
+    if (!ids.length) {
+      throw new Error("Daftar anggota grup kosong");
+    }
+    return ids;
   };
-  // Tag semua anggota dengan fitur @semua bawaan WhatsApp (tanpa daftar nomor). label bisa diganti (contoh '@everyone').
-  // manual: true = cara lama, menampilkan daftar @nomor satu per satu.
-  const tagAll = async (jid, teks = '', opsi = {}) => {
-      const { label = '@semua', manual = false, quoted, ...lainnya } = opsi;
-      if (manual) {
-          const ids = await anggotaGrup(jid);
-          const daftar = ids.map(id => '@' + id.split('@')[0].split(':')[0]).join('\n');
-          return sendMessage(jid, { text: (teks ? teks + '\n\n' : '') + daftar, mentions: ids }, { quoted, ...lainnya });
-      }
-      if (!String(jid).endsWith('@g.us')) {
-          throw new Error('Hanya untuk grup (JID berakhiran @g.us)');
-      }
-      const isi = String(teks ?? '').trim();
-      const tulis = isi.includes(label) ? isi : label + (isi ? ' ' + isi : '');
-      return sendMessage(jid, { text: tulis, mentionAll: true }, { quoted, ...lainnya });
-  };
-  // Tag semua anggota tanpa menampilkan daftar (hidetag): hanya teksmu yang terlihat.
-  const hideTag = async (jid, teks, opsi = {}) => {
-      if (!String(teks ?? '').trim()) {
-          throw new Error('hideTag butuh teks');
-      }
+  const tagAll = async (jid, teks = "", opsi = {}) => {
+    const { label = "@semua", manual = false, quoted, ...lainnya } = opsi;
+    if (manual) {
       const ids = await anggotaGrup(jid);
-      const { quoted, ...lainnya } = opsi;
-      return sendMessage(jid, { text: String(teks), mentions: ids }, { quoted, ...lainnya });
+      const daftar = ids.map((id) => "@" + id.split("@")[0].split(":")[0]).join("\n");
+      return sendMessage(jid, { text: (teks ? teks + "\n\n" : "") + daftar, mentions: ids }, { quoted, ...lainnya });
+    }
+    if (!String(jid).endsWith("@g.us")) {
+      throw new Error("Hanya untuk grup (JID berakhiran @g.us)");
+    }
+    const isi = String(teks ?? "").trim();
+    const tulis = isi.includes(label) ? isi : label + (isi ? " " + isi : "");
+    return sendMessage(jid, { text: tulis, mentionAll: true }, { quoted, ...lainnya });
   };
-  // Kirim kuis (poll bawaan WhatsApp dengan jawaban benar). Pilihan tunggal, 2 sampai 12 opsi.
-  // answer: teks pilihan yang benar, atau nomor urutnya (mulai 0). Kalau WhatsApp penerima belum mendukung kuis, tampil sebagai poll biasa.
+  const hideTag = async (jid, teks, opsi = {}) => {
+    if (!String(teks ?? "").trim()) {
+      throw new Error("hideTag butuh teks");
+    }
+    const ids = await anggotaGrup(jid);
+    const { quoted, ...lainnya } = opsi;
+    return sendMessage(jid, { text: String(teks), mentions: ids }, { quoted, ...lainnya });
+  };
   const sendQuiz = async (jid, soal, pilihan, opsi = {}) => {
-      const judul = typeof soal === 'string' ? soal.trim() : '';
-      if (!judul) {
-          throw new Error('Pertanyaan kuis tidak boleh kosong');
+    const judul = typeof soal === "string" ? soal.trim() : "";
+    if (!judul) {
+      throw new Error("Pertanyaan kuis tidak boleh kosong");
+    }
+    const daftar = Array.isArray(pilihan) ? pilihan.map((v) => String(v).trim()).filter(Boolean) : [];
+    if (daftar.length < 2 || daftar.length > 12) {
+      throw new Error("Kuis butuh 2 sampai 12 pilihan");
+    }
+    if (new Set(daftar).size !== daftar.length) {
+      throw new Error("Pilihan kuis tidak boleh kembar");
+    }
+    const { answer, quoted } = opsi;
+    const benar = typeof answer === "number" ? daftar[answer] : answer;
+    if (!benar || !daftar.includes(benar)) {
+      throw new Error("answer harus salah satu pilihan (teksnya, atau nomor urut mulai 0)");
+    }
+    const msg = (0, import_messages.generateWAMessageFromContent)(jid, {
+      messageContextInfo: { messageSecret: globalThis.crypto.getRandomValues(new Uint8Array(32)) },
+      pollCreationMessageV3: {
+        name: judul,
+        selectableOptionsCount: 1,
+        options: daftar.map((optionName) => ({ optionName })),
+        pollType: import_WAProto.proto.Message.PollType.QUIZ,
+        correctAnswer: { optionName: benar }
       }
-      const daftar = Array.isArray(pilihan) ? pilihan.map(v => String(v).trim()).filter(Boolean) : [];
-      if (daftar.length < 2 || daftar.length > 12) {
-          throw new Error('Kuis butuh 2 sampai 12 pilihan');
-      }
-      if (new Set(daftar).size !== daftar.length) {
-          throw new Error('Pilihan kuis tidak boleh kembar');
-      }
-      const { answer, quoted } = opsi;
-      const benar = typeof answer === 'number' ? daftar[answer] : answer;
-      if (!benar || !daftar.includes(benar)) {
-          throw new Error('answer harus salah satu pilihan (teksnya, atau nomor urut mulai 0)');
-      }
-      const msg = (0, import_messages.generateWAMessageFromContent)(jid, {
-          messageContextInfo: { messageSecret: globalThis.crypto.getRandomValues(new Uint8Array(32)) },
-          pollCreationMessageV3: {
-              name: judul,
-              selectableOptionsCount: 1,
-              options: daftar.map(optionName => ({ optionName })),
-              pollType: import_WAProto.proto.Message.PollType.QUIZ,
-              correctAnswer: { optionName: benar }
-          }
-      }, { userJid: sock.user?.id ?? '', quoted });
-      await relayMessage(jid, msg.message, { messageId: msg.key.id, additionalNodes: [{ tag: 'meta', attrs: { polltype: 'creation' } }] });
-      if (typeof simpanPoll === 'function') {
-          simpanPoll(msg);
-      }
-      return msg;
+    }, { userJid: sock.user?.id ?? "", quoted });
+    await relayMessage(jid, msg.message, { messageId: msg.key.id, additionalNodes: [{ tag: "meta", attrs: { polltype: "creation" } }] });
+    if (typeof simpanPoll === "function") {
+      simpanPoll(msg);
+    }
+    return msg;
   };
-  // Kirim halaman HTML yang tampil langsung di chat (bentuk pesan rich response yang diteruskan).
-  // Halaman jalan sendiri di WhatsApp penerima, tidak ada jalur balik ke bot. Butuh WhatsApp yang mendukung.
   const sendHtml = async (jid, html, opsi = {}) => {
-      if (typeof html !== 'string' || !html.trim()) {
-          throw new Error('HTML tidak boleh kosong');
-      }
-      if (html.length > 600000) {
-          throw new Error('HTML terlalu besar (maksimal sekitar 600 KB)');
-      }
-      const { title = '', responseId, botJid = '867051314767696@bot' } = opsi;
-      const data = Buffer.from(JSON.stringify({
-          response_id: responseId ?? ('gxinz-html-' + Date.now().toString(36)),
-          sections: [{
-                  view_model: {
-                      primitive: { __typename: 'GenAIaeacdsnwHtmlPrimitive', payload: html, trusted_sources: [] },
-                      __typename: 'GenAISingleLayoutViewModel'
-                  }
-              }]
-      })).toString('base64');
-      return relayMessage(jid, {
-          messageContextInfo: { deviceListMetadata: {}, deviceListMetadataVersion: 2, botMetadata: {} },
-          botForwardedMessage: {
-              message: {
-                  richResponseMessage: {
-                      messageType: 1,
-                      submessages: [{ messageType: 2, messageText: title }],
-                      unifiedResponse: { data },
-                      contextInfo: {
-                          forwardingScore: 1,
-                          isForwarded: true,
-                          forwardedAiBotMessageInfo: { botJid },
-                          forwardOrigin: 4
-                      }
-                  }
-              }
+    if (typeof html !== "string" || !html.trim()) {
+      throw new Error("HTML tidak boleh kosong");
+    }
+    if (html.length > 6e5) {
+      throw new Error("HTML terlalu besar (maksimal sekitar 600 KB)");
+    }
+    const { title = "", responseId, botJid = "867051314767696@bot" } = opsi;
+    const data = Buffer.from(JSON.stringify({
+      response_id: responseId ?? "gxinz-html-" + Date.now().toString(36),
+      sections: [{
+        view_model: {
+          primitive: { __typename: "GenAIaeacdsnwHtmlPrimitive", payload: html, trusted_sources: [] },
+          __typename: "GenAISingleLayoutViewModel"
+        }
+      }]
+    })).toString("base64");
+    return relayMessage(jid, {
+      messageContextInfo: { deviceListMetadata: {}, deviceListMetadataVersion: 2, botMetadata: {} },
+      botForwardedMessage: {
+        message: {
+          richResponseMessage: {
+            messageType: 1,
+            submessages: [{ messageType: 2, messageText: title }],
+            unifiedResponse: { data },
+            contextInfo: {
+              forwardingScore: 1,
+              isForwarded: true,
+              forwardedAiBotMessageInfo: { botJid },
+              forwardOrigin: 4
+            }
           }
-      }, {});
+        }
+      }
+    }, {});
   };
-  // Cover otomatis: PNG 240x240, warna dari judul, ikon not musik digambar dari bentuk dasar (tanpa library gambar).
   const coverBawaan = (judul) => {
-      const N = 240;
-      let h = 0;
-      for (const c of String(judul)) {
-          h = (h * 31 + c.codePointAt(0)) >>> 0;
+    const N = 240;
+    let h = 0;
+    for (const c of String(judul)) {
+      h = h * 31 + c.codePointAt(0) >>> 0;
+    }
+    const warna = (g) => [60 + (h >> g & 127), 40 + (h >> g + 3 & 111), 90 + (h >> g + 5 & 120)];
+    const a = warna(0), b = warna(9);
+    const raw = Buffer.alloc((N * 3 + 1) * N);
+    const kepala = (x, y, cx, cy) => ((x - cx) * 0.95) ** 2 + ((y - cy) * 1.35) ** 2 < 26 * 26;
+    const putih = (x, y) => kepala(x, y, 88, 176) || kepala(x, y, 156, 160) || x >= 107 && x <= 116 && y >= 66 && y <= 176 || x >= 175 && x <= 184 && y >= 50 && y <= 160 || x >= 107 && x <= 184 && y >= 66 - (x - 107) * 16 / 77 - 2 && y <= 66 - (x - 107) * 16 / 77 + 14;
+    for (let y = 0; y < N; y++) {
+      const baris = y * (N * 3 + 1);
+      raw[baris] = 0;
+      for (let x = 0; x < N; x++) {
+        const t = (x + y) / (2 * N);
+        const p = putih(x, y);
+        for (let k = 0; k < 3; k++) {
+          raw[baris + 1 + x * 3 + k] = p ? 245 : Math.round(a[k] + (b[k] - a[k]) * t);
+        }
       }
-      const warna = (g) => [60 + ((h >> g) & 127), 40 + ((h >> (g + 3)) & 111), 90 + ((h >> (g + 5)) & 120)];
-      const a = warna(0), b = warna(9);
-      const raw = Buffer.alloc((N * 3 + 1) * N);
-      const kepala = (x, y, cx, cy) => ((x - cx) * 0.95) ** 2 + ((y - cy) * 1.35) ** 2 < 26 * 26;
-      const putih = (x, y) => kepala(x, y, 88, 176) || kepala(x, y, 156, 160)
-          || (x >= 107 && x <= 116 && y >= 66 && y <= 176)
-          || (x >= 175 && x <= 184 && y >= 50 && y <= 160)
-          || (x >= 107 && x <= 184 && y >= 66 - (x - 107) * 16 / 77 - 2 && y <= 66 - (x - 107) * 16 / 77 + 14);
-      for (let y = 0; y < N; y++) {
-          const baris = y * (N * 3 + 1);
-          raw[baris] = 0;
-          for (let x = 0; x < N; x++) {
-              const t = (x + y) / (2 * N);
-              const p = putih(x, y);
-              for (let k = 0; k < 3; k++) {
-                  raw[baris + 1 + x * 3 + k] = p ? 245 : Math.round(a[k] + (b[k] - a[k]) * t);
-              }
-          }
+    }
+    const tabel = [];
+    for (let n = 0; n < 256; n++) {
+      let c = n;
+      for (let k = 0; k < 8; k++) {
+        c = c & 1 ? 3988292384 ^ c >>> 1 : c >>> 1;
       }
-      const tabel = [];
-      for (let n = 0; n < 256; n++) {
-          let c = n;
-          for (let k = 0; k < 8; k++) {
-              c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
-          }
-          tabel[n] = c >>> 0;
+      tabel[n] = c >>> 0;
+    }
+    const crc = (buf) => {
+      let c = 4294967295;
+      for (const x of buf) {
+        c = tabel[(c ^ x) & 255] ^ c >>> 8;
       }
-      const crc = (buf) => {
-          let c = 0xffffffff;
-          for (const x of buf) {
-              c = tabel[(c ^ x) & 255] ^ (c >>> 8);
-          }
-          return (c ^ 0xffffffff) >>> 0;
-      };
-      const potong = (tipe, data) => {
-          const panjang = Buffer.alloc(4);
-          panjang.writeUInt32BE(data.length);
-          const isi = Buffer.concat([Buffer.from(tipe), data]);
-          const sum = Buffer.alloc(4);
-          sum.writeUInt32BE(crc(isi));
-          return Buffer.concat([panjang, isi, sum]);
-      };
-      const kepalaPng = Buffer.alloc(13);
-      kepalaPng.writeUInt32BE(N, 0);
-      kepalaPng.writeUInt32BE(N, 4);
-      kepalaPng[8] = 8;
-      kepalaPng[9] = 2;
-      return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), potong('IHDR', kepalaPng), potong('IDAT', __zlibMus.deflateSync(raw)), potong('IEND', Buffer.alloc(0))]);
+      return (c ^ 4294967295) >>> 0;
+    };
+    const potong = (tipe, data) => {
+      const panjang = Buffer.alloc(4);
+      panjang.writeUInt32BE(data.length);
+      const isi = Buffer.concat([Buffer.from(tipe), data]);
+      const sum = Buffer.alloc(4);
+      sum.writeUInt32BE(crc(isi));
+      return Buffer.concat([panjang, isi, sum]);
+    };
+    const kepalaPng = Buffer.alloc(13);
+    kepalaPng.writeUInt32BE(N, 0);
+    kepalaPng.writeUInt32BE(N, 4);
+    kepalaPng[8] = 8;
+    kepalaPng[9] = 2;
+    return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), potong("IHDR", kepalaPng), potong("IDAT", __zlibMus.deflateSync(raw)), potong("IEND", Buffer.alloc(0))]);
   };
-  // escape teks sebelum masuk HTML, dipakai kartu bawaan dan diberikan ke kartu buatan sendiri
-  const escMusik = (t) => String(t ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-  // Kartu musik HTML: cover (kalau ada), nama artis, nama lagu, durasi. Teks dari pengguna di-escape.
+  const escMusik = (t) => String(t ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
   const kartuMusikHtml = ({ title, artist, duration, cover, warna }) => {
-      const warnaOk = /^#[0-9a-f]{3,8}$/i.test(warna ?? '') ? warna : '#4ade80';
-      const esc = escMusik;
-      const mime = cover && cover[0] === 0x89 && cover[1] === 0x50 ? 'image/png' : 'image/jpeg';
-      const gambar = cover ? '<img class="cv" alt="" src="data:' + mime + ';base64,' + cover.toString('base64') + '">' : '';
-      const baris = (k, v) => '<div class="r"><span>' + k + '</span><b>' + esc(v || '-') + '</b></div>';
-      return '<!DOCTYPE html><html><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no"><title>Musik</title><style>' + '*{box-sizing:border-box}html,body{margin:0;background:#0f172a;color:#e5eefc;font-family:system-ui,Arial,sans-serif}.k{max-width:380px;margin:auto;padding:14px}.cv{display:block;width:100%;aspect-ratio:1/1;object-fit:cover;border-radius:16px;margin-bottom:12px}.eq{display:flex;gap:4px;align-items:flex-end;height:22px;margin:0 0 10px}.eq i{width:5px;background:' + warnaOk + ';border-radius:2px;animation:b 1s ease-in-out infinite}.eq i:nth-child(2){animation-delay:.15s}.eq i:nth-child(3){animation-delay:.3s}.eq i:nth-child(4){animation-delay:.45s}.eq i:nth-child(5){animation-delay:.6s}@keyframes b{0%,100%{height:6px}50%{height:22px}}.r{display:flex;justify-content:space-between;gap:12px;padding:11px 14px;margin-bottom:8px;border-radius:12px;background:#16233d;font-size:14px}.r span{color:#8aa0c0}.r b{text-align:right;word-break:break-word}' + '</style></head><body><div class="k">' + gambar + '<div class="eq"><i></i><i></i><i></i><i></i><i></i></div>' + baris('Nama artis', artist) + baris('Nama lagu', title) + baris('Durasi', duration) + '</div></body></html>';
+    const warnaOk = /^#[0-9a-f]{3,8}$/i.test(warna ?? "") ? warna : "#4ade80";
+    const esc = escMusik;
+    const mime = cover && cover[0] === 137 && cover[1] === 80 ? "image/png" : "image/jpeg";
+    const gambar = cover ? '<img class="cv" alt="" src="data:' + mime + ";base64," + cover.toString("base64") + '">' : "";
+    const baris = (k, v) => '<div class="r"><span>' + k + "</span><b>" + esc(v || "-") + "</b></div>";
+    return '<!DOCTYPE html><html><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no"><title>Musik</title><style>*{box-sizing:border-box}html,body{margin:0;background:#0f172a;color:#e5eefc;font-family:system-ui,Arial,sans-serif}.k{max-width:380px;margin:auto;padding:14px}.cv{display:block;width:100%;aspect-ratio:1/1;object-fit:cover;border-radius:16px;margin-bottom:12px}.eq{display:flex;gap:4px;align-items:flex-end;height:22px;margin:0 0 10px}.eq i{width:5px;background:' + warnaOk + ';border-radius:2px;animation:b 1s ease-in-out infinite}.eq i:nth-child(2){animation-delay:.15s}.eq i:nth-child(3){animation-delay:.3s}.eq i:nth-child(4){animation-delay:.45s}.eq i:nth-child(5){animation-delay:.6s}@keyframes b{0%,100%{height:6px}50%{height:22px}}.r{display:flex;justify-content:space-between;gap:12px;padding:11px 14px;margin-bottom:8px;border-radius:12px;background:#16233d;font-size:14px}.r span{color:#8aa0c0}.r b{text-align:right;word-break:break-word}</style></head><body><div class="k">' + gambar + '<div class="eq"><i></i><i></i><i></i><i></i><i></i></div>' + baris("Nama artis", artist) + baris("Nama lagu", title) + baris("Durasi", duration) + "</div></body></html>";
   };
-  // Kirim musik: audio yang bisa diputar, dengan kartu cover + judul + artis di atasnya. Tampil di semua WhatsApp.
-  // audio / cover: Buffer, path file, atau URL http(s). Cover sebaiknya jpg kecil (maksimal 500 KB).
   const sendMusic = async (jid, opsi = {}) => {
-      const { audio, cover, title = 'Musik', artist = '', duration = '', audioMime, quoted, besar = true, tampilan = 'html', kartu, warna } = opsi;
-      if (!audio) {
-          throw new Error('audio wajib diisi (Buffer, path file, atau URL)');
+    const { audio, cover, title = "Musik", artist = "", duration = "", audioMime, quoted, besar = true, tampilan = "html", kartu, warna } = opsi;
+    if (!audio) {
+      throw new Error("audio wajib diisi (Buffer, path file, atau URL)");
+    }
+    let thumbnail;
+    if (cover) {
+      if (Buffer.isBuffer(cover)) {
+        thumbnail = cover;
+      } else if (typeof cover === "string" && /^https?:\/\//i.test(cover)) {
+        const r = await fetch(cover, { signal: AbortSignal.timeout(15e3) });
+        if (!r.ok) {
+          throw new Error("Gagal ambil cover: HTTP " + r.status);
+        }
+        thumbnail = Buffer.from(await r.arrayBuffer());
+      } else {
+        thumbnail = await __fsMus.promises.readFile(cover);
       }
-      let thumbnail;
-      if (cover) {
-          if (Buffer.isBuffer(cover)) {
-              thumbnail = cover;
-          }
-          else if (typeof cover === 'string' && /^https?:\/\//i.test(cover)) {
-              const r = await fetch(cover, { signal: AbortSignal.timeout(15000) });
-              if (!r.ok) {
-                  throw new Error('Gagal ambil cover: HTTP ' + r.status);
-              }
-              thumbnail = Buffer.from(await r.arrayBuffer());
-          }
-          else {
-              thumbnail = await __fsMus.promises.readFile(cover);
-          }
-          if (thumbnail.length > 500 * 1024) {
-              throw new Error('Cover terlalu besar, pakai jpg kecil (maksimal 500 KB)');
-          }
+      if (thumbnail.length > 500 * 1024) {
+        throw new Error("Cover terlalu besar, pakai jpg kecil (maksimal 500 KB)");
       }
-      if (!thumbnail && tampilan === 'gambar') {
-          thumbnail = coverBawaan(title);
-      }
-      const nama = typeof audio === 'string' ? audio.toLowerCase() : '';
-      const mimetype = audioMime ?? (/\.(m4a|mp4|aac)(\?|$)/.test(nama) ? 'audio/mp4' : /\.(ogg|opus)(\?|$)/.test(nama) ? 'audio/ogg; codecs=opus' : 'audio/mpeg');
-      const audioMsg = {
-          audio: Buffer.isBuffer(audio) ? audio : { url: audio },
-          mimetype,
-          ptt: false
-      };
-      if (tampilan === 'polos') {
-          return sendMessage(jid, audioMsg, quoted ? { quoted } : undefined);
-      }
-      const info = ['🎵 ' + title, artist && ('👤 ' + artist), duration && ('⏱️ ' + duration)].filter(Boolean).join('\n');
-      if (tampilan === 'gambar') {
-          // cover dikirim sebagai gambar dulu, lalu audio membalasnya
-          const kartu = thumbnail ? await sendMessage(jid, { image: thumbnail, caption: info }, quoted ? { quoted } : undefined) : undefined;
-          return sendMessage(jid, audioMsg, kartu ? { quoted: kartu } : quoted ? { quoted } : undefined);
-      }
-      if (thumbnail && thumbnail.length > 300 * 1024) {
-          throw new Error('Cover terlalu besar untuk kartu HTML (maksimal 300 KB), kecilkan atau pakai tampilan: "gambar"');
-      }
-      // kartu HTML dulu (teks di bawah ini jadi cadangan di WhatsApp yang belum mendukung HTML), lalu audionya
-      const data = { title, artist, duration, cover: thumbnail };
-      const html = typeof kartu === 'function' ? await kartu(data, escMusik) : kartuMusikHtml({ ...data, warna });
-      if (typeof html !== 'string' || !html.trim()) {
-          throw new Error('kartu harus mengembalikan teks HTML');
-      }
-      await sendHtml(jid, html, { title: info.replace(/\n/g, ' · ') });
-      return sendMessage(jid, audioMsg, quoted ? { quoted } : undefined);
+    }
+    if (!thumbnail && tampilan === "gambar") {
+      thumbnail = coverBawaan(title);
+    }
+    const nama = typeof audio === "string" ? audio.toLowerCase() : "";
+    const mimetype = audioMime ?? (/\.(m4a|mp4|aac)(\?|$)/.test(nama) ? "audio/mp4" : /\.(ogg|opus)(\?|$)/.test(nama) ? "audio/ogg; codecs=opus" : "audio/mpeg");
+    const audioMsg = {
+      audio: Buffer.isBuffer(audio) ? audio : { url: audio },
+      mimetype,
+      ptt: false
+    };
+    if (tampilan === "polos") {
+      return sendMessage(jid, audioMsg, quoted ? { quoted } : void 0);
+    }
+    const info = ["\u{1F3B5} " + title, artist && "\u{1F464} " + artist, duration && "\u23F1\uFE0F " + duration].filter(Boolean).join("\n");
+    if (tampilan === "gambar") {
+      const kartu2 = thumbnail ? await sendMessage(jid, { image: thumbnail, caption: info }, quoted ? { quoted } : void 0) : void 0;
+      return sendMessage(jid, audioMsg, kartu2 ? { quoted: kartu2 } : quoted ? { quoted } : void 0);
+    }
+    if (thumbnail && thumbnail.length > 300 * 1024) {
+      throw new Error('Cover terlalu besar untuk kartu HTML (maksimal 300 KB), kecilkan atau pakai tampilan: "gambar"');
+    }
+    const data = { title, artist, duration, cover: thumbnail };
+    const html = typeof kartu === "function" ? await kartu(data, escMusik) : kartuMusikHtml({ ...data, warna });
+    if (typeof html !== "string" || !html.trim()) {
+      throw new Error("kartu harus mengembalikan teks HTML");
+    }
+    await sendHtml(jid, html, { title: info.replace(/\n/g, " \xB7 ") });
+    return sendMessage(jid, audioMsg, quoted ? { quoted } : void 0);
   };
-  return {
+  const hasil = {
     ...sock,
     sendMessage,
     relayMessage,
@@ -855,5 +825,12 @@ const makeWASocket = (config) => {
     /** pause all outgoing messages for `ms` milliseconds */
     pauseSending: (ms) => limiter?.pause(ms)
   };
+  const { creds } = sock.authState;
+  const live = {
+    user: { get: () => creds.me, enumerable: true, configurable: true },
+    status: { get: sock.getStatus, enumerable: true, configurable: true }
+  };
+  Object.defineProperties(paced, live);
+  return Object.defineProperties(hasil, live);
 };
 var Socket_default = makeWASocket;

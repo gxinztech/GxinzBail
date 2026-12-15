@@ -1,4 +1,3 @@
-"use strict";
 var __defProp = Object.defineProperty;
 var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
 var __getOwnPropNames = Object.getOwnPropertyNames;
@@ -93,11 +92,11 @@ const extractE2ESessionFromRetryReceipt = (receipt) => {
   if (!keysNode)
     return null;
   const typeBuf = (0, import_WABinary.getBinaryNodeChildBuffer)(keysNode, "type");
-  if (!typeBuf || typeBuf.length !== 1 || typeBuf[0] !== import_Defaults.KEY_BUNDLE_TYPE[0])
+  if (typeBuf?.length !== 1 || typeBuf[0] !== import_Defaults.KEY_BUNDLE_TYPE[0])
     return null;
   const identity = (0, import_WABinary.getBinaryNodeChildBuffer)(keysNode, "identity");
   const skey = (0, import_WABinary.getBinaryNodeChild)(keysNode, "skey");
-  if (!identity || identity.length !== 32 || !skey)
+  if (identity?.length !== 32 || !skey)
     return null;
   const registrationId = (0, import_WABinary.getBinaryNodeChildUInt)(receipt, "registration", 4);
   if (!isValidUInt(registrationId))
@@ -105,7 +104,7 @@ const extractE2ESessionFromRetryReceipt = (receipt) => {
   const signedPubKey = (0, import_WABinary.getBinaryNodeChildBuffer)(skey, "value");
   const signedSig = (0, import_WABinary.getBinaryNodeChildBuffer)(skey, "signature");
   const signedKeyId = (0, import_WABinary.getBinaryNodeChildUInt)(skey, "id", 3);
-  if (!signedPubKey || signedPubKey.length !== 32 || !signedSig || !isValidUInt(signedKeyId)) {
+  if (signedPubKey?.length !== 32 || !signedSig || !isValidUInt(signedKeyId)) {
     return null;
   }
   const preKeyNode = (0, import_WABinary.getBinaryNodeChild)(keysNode, "key");
@@ -113,7 +112,7 @@ const extractE2ESessionFromRetryReceipt = (receipt) => {
   if (preKeyNode) {
     const preKeyPub = (0, import_WABinary.getBinaryNodeChildBuffer)(preKeyNode, "value");
     const preKeyId = (0, import_WABinary.getBinaryNodeChildUInt)(preKeyNode, "id", 3);
-    if (!preKeyPub || preKeyPub.length !== 32 || !isValidUInt(preKeyId)) {
+    if (preKeyPub?.length !== 32 || !isValidUInt(preKeyId)) {
       return null;
     }
     preKey = { keyId: preKeyId, publicKey: (0, import_crypto.generateSignalPubKey)(preKeyPub) };
@@ -135,9 +134,15 @@ const parseAndInjectE2ESessions = async (node, repository) => {
     publicKey: (0, import_crypto.generateSignalPubKey)((0, import_WABinary.getBinaryNodeChildBuffer)(key, "value")),
     signature: (0, import_WABinary.getBinaryNodeChildBuffer)(key, "signature")
   } : void 0;
-  const nodes = (0, import_WABinary.getBinaryNodeChildren)((0, import_WABinary.getBinaryNodeChild)(node, "list"), "user");
-  for (const node2 of nodes) {
-    (0, import_WABinary.assertNodeErrorFree)(node2);
+  const nodes = [];
+  let firstError;
+  for (const user of (0, import_WABinary.getBinaryNodeChildren)((0, import_WABinary.getBinaryNodeChild)(node, "list"), "user")) {
+    try {
+      (0, import_WABinary.assertNodeErrorFree)(user);
+      nodes.push(user);
+    } catch (err) {
+      firstError ?? (firstError = err);
+    }
   }
   const chunkSize = 100;
   const chunks = chunk(nodes, chunkSize);
@@ -159,6 +164,9 @@ const parseAndInjectE2ESessions = async (node, repository) => {
       });
     }
   }
+  if (firstError) {
+    throw firstError;
+  }
 };
 const extractDeviceJids = (result, myJid, myLid, excludeZeroDevices) => {
   const { user: myUser, device: myDevice } = (0, import_WABinary.jidDecode)(myJid);
@@ -166,7 +174,7 @@ const extractDeviceJids = (result, myJid, myLid, excludeZeroDevices) => {
   for (const userResult of result) {
     const { devices, id } = userResult;
     const decoded = (0, import_WABinary.jidDecode)(id), { user, server } = decoded;
-    let { domainType } = decoded;
+    const { domainType: userDomainType } = decoded;
     const deviceList = devices?.deviceList;
     if (!Array.isArray(deviceList))
       continue;
@@ -174,8 +182,10 @@ const extractDeviceJids = (result, myJid, myLid, excludeZeroDevices) => {
       if ((!excludeZeroDevices || device !== 0) && // if zero devices are not-excluded, or device is non zero
       (myUser !== user && myLid !== user || myDevice !== device) && // either different user or if me user, not this device
       (device === 0 || !!keyIndex)) {
-        if (isHosted) {
-          domainType = domainType === import_WABinary.WAJIDDomains.LID ? import_WABinary.WAJIDDomains.HOSTED_LID : import_WABinary.WAJIDDomains.HOSTED;
+        let domainType = userDomainType;
+        if (isHosted || device === 99) {
+          const isLidSide = domainType === import_WABinary.WAJIDDomains.LID || domainType === import_WABinary.WAJIDDomains.HOSTED_LID;
+          domainType = isLidSide ? import_WABinary.WAJIDDomains.HOSTED_LID : import_WABinary.WAJIDDomains.HOSTED;
         }
         extracted.push({
           user,
@@ -201,6 +211,8 @@ const getNextPreKeys = async ({ creds, keys }, count) => {
 const getNextPreKeysNode = async (state, count) => {
   const { creds } = state;
   const { update, preKeys } = await getNextPreKeys(state, count);
+  const allocUpdate = { nextPreKeyId: update.nextPreKeyId };
+  const commitUpdate = { firstUnuploadedPreKeyId: update.firstUnuploadedPreKeyId };
   const node = {
     tag: "iq",
     attrs: {
@@ -216,8 +228,20 @@ const getNextPreKeysNode = async (state, count) => {
       xmppSignedPreKey(creds.signedPreKey)
     ]
   };
-  return { update, node };
+  const result = { allocUpdate, commitUpdate, node };
+  Object.defineProperty(result, "update", {
+    enumerable: false,
+    get() {
+      if (!warnedPreKeysNodeUpdate) {
+        warnedPreKeysNodeUpdate = true;
+        process.emitWarning("getNextPreKeysNode(...).update is deprecated. Apply allocUpdate before uploading and commitUpdate after the server confirms the upload.", { type: "DeprecationWarning", code: "BAILEYS_PREKEYS_NODE_UPDATE" });
+      }
+      return { ...allocUpdate, ...commitUpdate };
+    }
+  });
+  return result;
 };
+let warnedPreKeysNodeUpdate = false;
 // Annotate the CommonJS export names for ESM import in node:
 0 && (module.exports = {
   createSignalIdentity,

@@ -1,4 +1,3 @@
-"use strict";
 var __defProp = Object.defineProperty;
 var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
 var __getOwnPropNames = Object.getOwnPropertyNames;
@@ -43,6 +42,7 @@ __export(generics_exports, {
   isStringNullOrEmpty: () => isStringNullOrEmpty,
   isWABusinessPlatform: () => isWABusinessPlatform,
   promiseTimeout: () => promiseTimeout,
+  runDetached: () => runDetached,
   toNumber: () => toNumber,
   trimUndefined: () => trimUndefined,
   unixTimestampSeconds: () => unixTimestampSeconds,
@@ -52,10 +52,11 @@ __export(generics_exports, {
 module.exports = __toCommonJS(generics_exports);
 var import_boom = require("@hapi/boom");
 var import_crypto = require("crypto");
-var import_WAProto = require("../../WAProto/index.js");
+var import_protococktail = require("../../vendor/protococktail.cjs");
 var import_Types = require("../Types/index.js");
 var import_WABinary = require("../WABinary/index.js");
 var import_crypto2 = require("./crypto.js");
+var import_wa_web_version = require("./wa-web-version.js");
 const baileysVersion = [2, 3e3, 1058448691];
 const BufferJSON = {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -108,7 +109,7 @@ const generateParticipantHashV2 = (participants) => {
   const sha256Hash = (0, import_crypto2.sha256)(Buffer.from(participants.join(""))).toString("base64");
   return "2:" + sha256Hash.slice(0, 6);
 };
-const encodeWAMessage = (message) => writeRandomPadMax16(import_WAProto.proto.Message.encode(message).finish());
+const encodeWAMessage = (message) => writeRandomPadMax16(import_protococktail.proto.Message.encode(message).finish());
 const generateRegistrationId = () => {
   return Uint16Array.from((0, import_crypto.randomBytes)(2))[0] & 16383;
 };
@@ -251,23 +252,11 @@ const fetchLatestBaileysVersion = async (options = {}) => {
 };
 const fetchLatestWaWebVersion = async (options = {}) => {
   try {
-    const defaultHeaders = {
-      "sec-fetch-site": "none",
-      "user-agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
-    };
-    const headers = { ...defaultHeaders, ...options.headers };
-    const response = await fetch("https://web.whatsapp.com/sw.js", {
-      ...options,
-      method: "GET",
-      headers
-    });
+    const { response, version } = await (0, import_wa_web_version.requestWaWebVersion)(options);
     if (!response.ok) {
       throw new import_boom.Boom(`Failed to fetch sw.js: ${response.statusText}`, { statusCode: response.status });
     }
-    const data = await response.text();
-    const regex = /\\?"client_revision\\?":\s*(\d+)/;
-    const match = data.match(regex);
-    if (!match?.[1]) {
+    if (!version) {
       return {
         version: baileysVersion,
         isLatest: false,
@@ -276,9 +265,8 @@ const fetchLatestWaWebVersion = async (options = {}) => {
         }
       };
     }
-    const clientRevision = match[1];
     return {
-      version: [2, 3e3, +clientRevision],
+      version,
       isLatest: true
     };
   } catch (error) {
@@ -294,25 +282,35 @@ const generateMdTagPrefix = () => {
   return `${bytes.readUInt16BE()}.${bytes.readUInt16BE(2)}-`;
 };
 const STATUS_MAP = {
-  sender: import_WAProto.proto.WebMessageInfo.Status.SERVER_ACK,
-  played: import_WAProto.proto.WebMessageInfo.Status.PLAYED,
-  read: import_WAProto.proto.WebMessageInfo.Status.READ,
-  "read-self": import_WAProto.proto.WebMessageInfo.Status.READ
+  sender: import_protococktail.proto.WebMessageInfo.Status.SERVER_ACK,
+  played: import_protococktail.proto.WebMessageInfo.Status.PLAYED,
+  read: import_protococktail.proto.WebMessageInfo.Status.READ,
+  "read-self": import_protococktail.proto.WebMessageInfo.Status.READ
 };
 const getStatusFromReceiptType = (type) => {
   const status = STATUS_MAP[type];
   if (typeof type === "undefined") {
-    return import_WAProto.proto.WebMessageInfo.Status.DELIVERY_ACK;
+    return import_protococktail.proto.WebMessageInfo.Status.DELIVERY_ACK;
   }
   return status;
 };
-const CODE_MAP = {
-  conflict: import_Types.DisconnectReason.connectionReplaced
-};
+const STREAM_ERROR_LOGOUT_CODE = 516;
 const getErrorCodeFromStreamError = (node) => {
-  const [reasonNode] = (0, import_WABinary.getAllBinaryNodeChildren)(node);
+  const conflictNode = (0, import_WABinary.getBinaryNodeChild)(node, "conflict");
+  const [firstChild] = (0, import_WABinary.getAllBinaryNodeChildren)(node);
+  const reasonNode = conflictNode || firstChild;
   let reason = reasonNode?.tag || "unknown";
-  const statusCode = +(node.attrs.code || CODE_MAP[reason] || import_Types.DisconnectReason.badSession);
+  let statusCode;
+  if (conflictNode) {
+    statusCode = conflictNode.attrs.type === "replaced" ? import_Types.DisconnectReason.connectionReplaced : import_Types.DisconnectReason.loggedOut;
+  } else if (node.attrs.code) {
+    statusCode = +node.attrs.code;
+    if (statusCode === STREAM_ERROR_LOGOUT_CODE) {
+      statusCode = import_Types.DisconnectReason.loggedOut;
+    }
+  } else {
+    statusCode = import_Types.DisconnectReason.connectionLost;
+  }
   if (statusCode === import_Types.DisconnectReason.restartRequired) {
     reason = "restart required";
   }
@@ -402,7 +400,12 @@ function bytesToCrockford(buffer) {
   return crockford.join("");
 }
 function encodeNewsletterMessage(message) {
-  return import_WAProto.proto.Message.encode(message).finish();
+  return import_protococktail.proto.Message.encode(message).finish();
+}
+function runDetached(work, logger, context = {}) {
+  Promise.resolve().then(work).catch((err) => {
+    logger.error?.({ ...context, err }, "runDetached: detached work rejected");
+  });
 }
 // Annotate the CommonJS export names for ESM import in node:
 0 && (module.exports = {
@@ -431,6 +434,7 @@ function encodeNewsletterMessage(message) {
   isStringNullOrEmpty,
   isWABusinessPlatform,
   promiseTimeout,
+  runDetached,
   toNumber,
   trimUndefined,
   unixTimestampSeconds,

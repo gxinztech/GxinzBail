@@ -1,4 +1,3 @@
-"use strict";
 var __defProp = Object.defineProperty;
 var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
 var __getOwnPropNames = Object.getOwnPropertyNames;
@@ -21,7 +20,8 @@ __export(companion_reg_client_utils_exports, {
   CompanionWebClientType: () => CompanionWebClientType,
   buildPairingQRData: () => buildPairingQRData,
   getCompanionPlatformId: () => getCompanionPlatformId,
-  getCompanionWebClientType: () => getCompanionWebClientType
+  getCompanionWebClientType: () => getCompanionWebClientType,
+  getPairingCodePlatform: () => getPairingCodePlatform
 });
 module.exports = __toCommonJS(companion_reg_client_utils_exports);
 var CompanionWebClientType;
@@ -54,6 +54,16 @@ const getCompanionWebClientType = ([os, browserName]) => {
 const getCompanionPlatformId = (browser) => {
   return getCompanionWebClientType(browser).toString();
 };
+const PAIRING_CODE_OS = ["Mac OS", "Windows", "Ubuntu"];
+const getPairingCodePlatform = (browser) => {
+  const [os, browserName] = browser;
+  if (browserName.toLowerCase().includes("android")) {
+    return { id: getCompanionPlatformId(browser), display: `${browserName} (${os})` };
+  }
+  const name = browserName === "Desktop" || Object.keys(BROWSER_TO_COMPANION_WEB_CLIENT).includes(browserName) ? browserName : "Chrome";
+  const knownOs = PAIRING_CODE_OS.includes(os) ? os : "Mac OS";
+  return { id: getCompanionPlatformId([knownOs, name, browser[2]]), display: `${name} (${knownOs})` };
+};
 const buildPairingQRData = (ref, noiseKeyB64, identityKeyB64, advB64, browser) => {
   return "https://wa.me/settings/linked_devices#" + [ref, noiseKeyB64, identityKeyB64, advB64, getCompanionPlatformId(browser)].join(",");
 };
@@ -62,5 +72,6 @@ const buildPairingQRData = (ref, noiseKeyB64, identityKeyB64, advB64, browser) =
   CompanionWebClientType,
   buildPairingQRData,
   getCompanionPlatformId,
-  getCompanionWebClientType
+  getCompanionWebClientType,
+  getPairingCodePlatform
 });

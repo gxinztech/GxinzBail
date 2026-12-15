@@ -1,4 +1,3 @@
-"use strict";
 var __defProp = Object.defineProperty;
 var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
 var __getOwnPropNames = Object.getOwnPropertyNames;
@@ -18,103 +17,123 @@ var __copyProps = (to, from, except, desc) => {
 var __toCommonJS = (mod) => __copyProps(__defProp({}, "__esModule", { value: true }), mod);
 var use_multi_file_auth_state_exports = {};
 __export(use_multi_file_auth_state_exports, {
+  AuthFileCorruptError: () => AuthFileCorruptError,
   useMultiFileAuthState: () => useMultiFileAuthState
 });
 module.exports = __toCommonJS(use_multi_file_auth_state_exports);
 var import_async_mutex = require("async-mutex");
-var import_crypto = require("crypto");
 var import_promises = require("fs/promises");
 var import_path = require("path");
-var import_WAProto = require("../../WAProto/index.js");
+var import_protococktail = require("../../vendor/protococktail.cjs");
 var import_auth_utils = require("./auth-utils.js");
 var import_generics = require("./generics.js");
-const fileLocks = /* @__PURE__ */ new Map();
-const getFileLock = (path) => {
-  let mutex = fileLocks.get(path);
-  if (!mutex) {
-    mutex = new import_async_mutex.Mutex();
-    fileLocks.set(path, mutex);
+class AuthFileCorruptError extends Error {
+  constructor(path, cause) {
+    super(`Auth file is corrupt or unreadable: ${path}`);
+    this.name = "AuthFileCorruptError";
+    this.path = path;
+    this.cause = cause;
   }
-  return mutex;
-};
-const withFileLock = async (path, fn) => {
-  const mutex = getFileLock(path);
-  const release = await mutex.acquire();
-  try {
-    return await fn();
-  } finally {
+}
+const fileLocks = /* @__PURE__ */ new Map();
+const acquireFileLock = async (path) => {
+  let entry = fileLocks.get(path);
+  if (!entry) {
+    entry = { mutex: new import_async_mutex.Mutex(), refCount: 0 };
+    fileLocks.set(path, entry);
+  }
+  entry.refCount++;
+  const release = await entry.mutex.acquire();
+  return () => {
     release();
-    if (!mutex.isLocked() && fileLocks.get(path) === mutex) {
+    entry.refCount--;
+    if (entry.refCount === 0 && fileLocks.get(path) === entry) {
       fileLocks.delete(path);
     }
-  }
+  };
 };
-const writeFileAtomic = async (filePath, content) => {
-  const tmpPath = `${filePath}.${process.pid}.${(0, import_crypto.randomBytes)(4).toString("hex")}.tmp`;
-  try {
-    await (0, import_promises.writeFile)(tmpPath, content, { mode: 384 });
-    await (0, import_promises.rename)(tmpPath, filePath);
-  } catch (error) {
-    await (0, import_promises.unlink)(tmpPath).catch(() => {
-    });
-    throw error;
-  }
-};
+const TYPES_WITH_PREFIX_COLLISIONS = ["sender-key", "sender-key-memory"];
+const fixFileName = (file) => file?.replace(/\//g, "__")?.replace(/\\/g, "__")?.replace(/:/g, "-");
 const useMultiFileAuthState = async (folder) => {
-  const root = (0, import_path.resolve)(folder);
-  const fixFileName = (file) => file?.replace(/\//g, "__")?.replace(/:/g, "-")?.replace(/[^A-Za-z0-9._@+=\-]/g, "_");
-  const safePath = (file) => {
-    const filePath = (0, import_path.resolve)(root, fixFileName(file));
-    if (!filePath.startsWith(root + import_path.sep)) {
-      throw new Error(`refusing to access a path outside the auth folder: ${file}`);
+  const errorCode = (error) => {
+    if (typeof error === "object" && error !== null && "code" in error) {
+      const code = error.code;
+      return typeof code === "string" ? code : void 0;
     }
-    return filePath;
+    return void 0;
+  };
+  const tryReadAndParse = async (path) => {
+    let raw;
+    try {
+      raw = await (0, import_promises.readFile)(path, { encoding: "utf-8" });
+    } catch (error) {
+      if (errorCode(error) === "ENOENT")
+        return { kind: "missing" };
+      throw error;
+    }
+    try {
+      return { kind: "ok", value: JSON.parse(raw, import_generics.BufferJSON.reviver) };
+    } catch (error) {
+      return { kind: "corrupt", cause: error };
+    }
   };
   const writeData = async (data, file) => {
-    const filePath = safePath(file);
-    const json = JSON.stringify(data, import_generics.BufferJSON.replacer);
-    await withFileLock(filePath, async () => {
-      await writeFileAtomic(filePath, json);
-      if (file === "creds.json") {
-        await writeFileAtomic(`${filePath}.bak`, json).catch(() => {
-        });
-      }
-    });
+    const filePath = (0, import_path.join)(folder, fixFileName(file));
+    const tmpPath = `${filePath}.tmp`;
+    const bakPath = `${filePath}.bak`;
+    const release = await acquireFileLock(filePath);
+    try {
+      await (0, import_promises.writeFile)(tmpPath, JSON.stringify(data, import_generics.BufferJSON.replacer), { mode: 384 });
+      await (0, import_promises.rename)(filePath, bakPath).catch((err) => {
+        if (errorCode(err) !== "ENOENT")
+          throw err;
+      });
+      await (0, import_promises.rename)(tmpPath, filePath);
+    } finally {
+      release();
+    }
   };
-  const readFileParsed = async (filePath) => {
-    const data = await (0, import_promises.readFile)(filePath, { encoding: "utf-8" });
-    return JSON.parse(data, import_generics.BufferJSON.reviver);
+  const unlinkIgnoreMissing = async (path) => {
+    try {
+      await (0, import_promises.unlink)(path);
+    } catch (err) {
+      if (errorCode(err) !== "ENOENT")
+        throw err;
+    }
   };
   const readData = async (file) => {
+    const filePath = (0, import_path.join)(folder, fixFileName(file));
+    const bakPath = `${filePath}.bak`;
+    const release = await acquireFileLock(filePath);
     try {
-      const filePath = safePath(file);
-      return await withFileLock(filePath, async () => {
-        try {
-          return await readFileParsed(filePath);
-        } catch (error) {
-          if (file !== "creds.json") {
-            throw error;
-          }
-          const restored = await readFileParsed(`${filePath}.bak`);
-          await writeFileAtomic(filePath, JSON.stringify(restored, import_generics.BufferJSON.replacer)).catch(() => {
-          });
-          return restored;
-        }
-      });
-    } catch (error) {
-      return null;
+      const primary = await tryReadAndParse(filePath);
+      if (primary.kind === "ok")
+        return primary.value;
+      if (primary.kind === "missing") {
+        const backup2 = await tryReadAndParse(bakPath);
+        if (backup2.kind === "ok")
+          return backup2.value;
+        if (backup2.kind === "missing")
+          return null;
+        throw new AuthFileCorruptError(bakPath, backup2.cause);
+      }
+      const backup = await tryReadAndParse(bakPath);
+      if (backup.kind === "ok")
+        return backup.value;
+      throw new AuthFileCorruptError(filePath, primary.cause);
+    } finally {
+      release();
     }
   };
   const removeData = async (file) => {
+    const filePath = (0, import_path.join)(folder, fixFileName(file));
+    const tmpPath = `${filePath}.tmp`;
+    const bakPath = `${filePath}.bak`;
+    const release = await acquireFileLock(filePath);
     try {
-      const filePath = safePath(file);
-      await withFileLock(filePath, async () => {
-        try {
-          await (0, import_promises.unlink)(filePath);
-        } catch {
-        }
-      });
-    } catch {
+      await Promise.all([unlinkIgnoreMissing(filePath), unlinkIgnoreMissing(tmpPath), unlinkIgnoreMissing(bakPath)]);
+    } finally {
+      release();
     }
   };
   const folderInfo = await (0, import_promises.stat)(folder).catch(() => {
@@ -124,17 +143,33 @@ const useMultiFileAuthState = async (folder) => {
       throw new Error(`found something that is not a directory at ${folder}, either delete it or specify a different location`);
     }
   } else {
-    await (0, import_promises.mkdir)(folder, { recursive: true, mode: 448 });
-  }
-  await (0, import_promises.chmod)(folder, 448).catch(() => {
-  });
-  for (const name of await (0, import_promises.readdir)(folder).catch(() => [])) {
-    if (name.endsWith(".tmp")) {
-      await (0, import_promises.unlink)((0, import_path.join)(folder, name)).catch(() => {
-      });
-    }
+    await (0, import_promises.mkdir)(folder, { recursive: true });
   }
   const creds = await readData("creds.json") || (0, import_auth_utils.initAuthCreds)();
+  function decodeIdForType(type, encodedId) {
+    if (type === "sender-key") {
+      return encodedId.replace(/--/g, "::");
+    }
+    if (type === "app-state-sync-key") {
+      return encodedId.replace(/__/g, "/");
+    }
+    return encodedId;
+  }
+  async function* iterateType(type) {
+    const entries = await (0, import_promises.readdir)(folder);
+    const prefix = `${fixFileName(type)}-`;
+    const longerPrefixes = TYPES_WITH_PREFIX_COLLISIONS.filter((other) => other !== type && other.startsWith(`${type}-`)).map((other) => `${fixFileName(other)}-`);
+    for (const filename of entries) {
+      if (!filename.startsWith(prefix) || !filename.endsWith(".json"))
+        continue;
+      if (longerPrefixes.some((p) => filename.startsWith(p)))
+        continue;
+      if (filename.endsWith(".tmp") || filename.endsWith(".bak"))
+        continue;
+      const encodedId = filename.slice(prefix.length, -".json".length);
+      yield { id: decodeIdForType(type, encodedId), filename };
+    }
+  }
   return {
     state: {
       creds,
@@ -144,22 +179,53 @@ const useMultiFileAuthState = async (folder) => {
           await Promise.all(ids.map(async (id) => {
             let value = await readData(`${type}-${id}.json`);
             if (type === "app-state-sync-key" && value) {
-              value = import_WAProto.proto.Message.AppStateSyncKeyData.fromObject(value);
+              value = import_protococktail.proto.Message.AppStateSyncKeyData.fromObject(value);
             }
-            data[id] = value;
+            if (value !== null && value !== void 0) {
+              data[id] = value;
+            }
           }));
           return data;
         },
         set: async (data) => {
-          const tasks = [];
+          const writes = [];
+          const deletions = [];
           for (const category in data) {
-            for (const id in data[category]) {
-              const value = data[category][id];
-              const file = `${category}-${id}.json`;
-              tasks.push(value ? writeData(value, file) : removeData(file));
+            const type = category;
+            for (const id in data[type]) {
+              const value = data[type][id];
+              const file = `${type}-${id}.json`;
+              if (value) {
+                writes.push({ file, value });
+              } else {
+                deletions.push(file);
+              }
             }
           }
-          await Promise.all(tasks);
+          for (const w of writes) {
+            await writeData(w.value, w.file);
+          }
+          await Promise.all(deletions.map((file) => removeData(file)));
+        },
+        clear: async () => {
+          const entries = await (0, import_promises.readdir)(folder).catch(() => []);
+          await Promise.all(entries.filter((f) => f !== "creds.json" && (f.endsWith(".json") || f.endsWith(".json.tmp") || f.endsWith(".json.bak"))).map((f) => unlinkIgnoreMissing((0, import_path.join)(folder, f))));
+        },
+        list: async function* (type) {
+          for await (const entry of iterateType(type)) {
+            let value = await readData(entry.filename);
+            if (type === "app-state-sync-key" && value) {
+              value = import_protococktail.proto.Message.AppStateSyncKeyData.fromObject(value);
+            }
+            if (value !== null && value !== void 0) {
+              yield [entry.id, value];
+            }
+          }
+        },
+        listIds: async function* (type) {
+          for await (const entry of iterateType(type)) {
+            yield entry.id;
+          }
         }
       }
     },
@@ -170,5 +236,6 @@ const useMultiFileAuthState = async (folder) => {
 };
 // Annotate the CommonJS export names for ESM import in node:
 0 && (module.exports = {
+  AuthFileCorruptError,
   useMultiFileAuthState
 });

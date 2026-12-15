@@ -1,4 +1,3 @@
-"use strict";
 var __defProp = Object.defineProperty;
 var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
 var __getOwnPropNames = Object.getOwnPropertyNames;
@@ -22,7 +21,7 @@ __export(sync_action_utils_exports, {
   processContactAction: () => processContactAction
 });
 module.exports = __toCommonJS(sync_action_utils_exports);
-var import_WAProto = require("../../WAProto/index.js");
+var import_protococktail = require("../../vendor/protococktail.cjs");
 var import_WABinary = require("../WABinary/index.js");
 const processContactAction = (action, id, logger) => {
   const results = [];

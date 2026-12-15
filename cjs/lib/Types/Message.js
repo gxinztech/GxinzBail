@@ -1,4 +1,3 @@
-"use strict";
 var __defProp = Object.defineProperty;
 var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
 var __getOwnPropNames = Object.getOwnPropertyNames;
@@ -21,12 +20,12 @@ __export(Message_exports, {
   WAMessageAddressingMode: () => WAMessageAddressingMode,
   WAMessageStatus: () => WAMessageStatus,
   WAMessageStubType: () => WAMessageStubType,
-  WAProto: () => import_WAProto.proto
+  WAProto: () => import_protococktail.proto
 });
 module.exports = __toCommonJS(Message_exports);
-var import_WAProto = require("../../WAProto/index.js");
-const WAMessageStubType = import_WAProto.proto.WebMessageInfo.StubType;
-const WAMessageStatus = import_WAProto.proto.WebMessageInfo.Status;
+var import_protococktail = require("../../vendor/protococktail.cjs");
+const WAMessageStubType = import_protococktail.proto.WebMessageInfo.StubType;
+const WAMessageStatus = import_protococktail.proto.WebMessageInfo.Status;
 var WAMessageAddressingMode;
 (function(WAMessageAddressingMode2) {
   WAMessageAddressingMode2["PN"] = "pn";

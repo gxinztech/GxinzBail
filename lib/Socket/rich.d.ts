@@ -23,4 +23,3 @@ export declare const bikinRich: (sock: SocketRich) => {
     }) => Promise<any>;
 };
 export {};
-//# sourceMappingURL=rich.d.ts.map

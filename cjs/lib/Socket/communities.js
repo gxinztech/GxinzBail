@@ -1,4 +1,3 @@
-"use strict";
 var __create = Object.create;
 var __defProp = Object.defineProperty;
 var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
@@ -32,12 +31,13 @@ __export(communities_exports, {
   makeCommunitiesSocket: () => makeCommunitiesSocket
 });
 module.exports = __toCommonJS(communities_exports);
-var import_WAProto = require("../../WAProto/index.js");
+var import_protococktail = require("../../vendor/protococktail.cjs");
 var import_Types = require("../Types/index.js");
 var import_Utils = require("../Utils/index.js");
 var import_logger = __toESM(require("../Utils/logger.js"));
 var import_WABinary = require("../WABinary/index.js");
 var import_business = require("./business.js");
+var import_groups = require("./groups.js");
 const makeCommunitiesSocket = (config) => {
   const sock = (0, import_business.makeBusinessSocket)(config);
   const { authState, ev, query, upsertMessage } = sock;
@@ -83,6 +83,15 @@ const makeCommunitiesSocket = (config) => {
           attrs: {},
           content: [communityNode]
         });
+        data[meta.id] = meta;
+      }
+    } else {
+      const groupsChild = (0, import_WABinary.getBinaryNodeChild)(result, "groups");
+      for (const groupNode of (0, import_WABinary.getBinaryNodeChildren)(groupsChild, "group")) {
+        if (!(0, import_WABinary.getBinaryNodeChild)(groupNode, "parent")) {
+          continue;
+        }
+        const meta = extractCommunityMetadata({ tag: "result", attrs: {}, content: [groupNode] });
         data[meta.id] = meta;
       }
     }
@@ -357,7 +366,7 @@ const makeCommunitiesSocket = (config) => {
         }
       ]);
       if (key.id) {
-        inviteMessage = import_WAProto.proto.Message.GroupInviteMessage.fromObject(inviteMessage);
+        inviteMessage = import_protococktail.proto.Message.GroupInviteMessage.fromObject(inviteMessage);
         inviteMessage.inviteExpiration = 0;
         inviteMessage.inviteCode = "";
         ev.emit("messages.update", [
@@ -410,6 +419,9 @@ const makeCommunitiesSocket = (config) => {
 };
 const extractCommunityMetadata = (result) => {
   const community = (0, import_WABinary.getBinaryNodeChild)(result, "community");
+  if (!community) {
+    return (0, import_groups.extractGroupMetadata)(result);
+  }
   const descChild = (0, import_WABinary.getBinaryNodeChild)(community, "description");
   let desc;
   let descId;

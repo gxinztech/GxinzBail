@@ -1,4 +1,3 @@
-"use strict";
 var __defProp = Object.defineProperty;
 var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
 var __getOwnPropNames = Object.getOwnPropertyNames;
@@ -18,10 +17,14 @@ var __copyProps = (to, from, except, desc) => {
 var __toCommonJS = (mod) => __copyProps(__defProp({}, "__esModule", { value: true }), mod);
 var business_exports = {};
 __export(business_exports, {
+  parseCatalogGraphQL: () => parseCatalogGraphQL,
   parseCatalogNode: () => parseCatalogNode,
+  parseCollectionsGraphQL: () => parseCollectionsGraphQL,
   parseCollectionsNode: () => parseCollectionsNode,
   parseOrderDetailsNode: () => parseOrderDetailsNode,
+  parseProductGraphQL: () => parseProductGraphQL,
   parseProductNode: () => parseProductNode,
+  toProductGraphQLInput: () => toProductGraphQLInput,
   toProductNode: () => toProductNode,
   uploadingNecessaryImages: () => uploadingNecessaryImages,
   uploadingNecessaryImagesOfProduct: () => uploadingNecessaryImagesOfProduct
@@ -44,6 +47,77 @@ const parseCatalogNode = (node) => {
     nextPageCursor: paging ? (0, import_WABinary.getBinaryNodeChildString)(paging, "after") : void 0
   };
 };
+const isTrue = (value) => value === true || value === "true";
+const parseProductGraphQL = (product) => {
+  const image = product.media?.images?.[0];
+  return {
+    id: product.id,
+    imageUrls: {
+      requested: image?.request_image_url ?? "",
+      original: image?.original_image_url ?? ""
+    },
+    reviewStatus: { whatsapp: product.status_info?.status ?? "" },
+    availability: "in stock",
+    name: product.name ?? "",
+    retailerId: product.retailer_id ?? void 0,
+    url: product.url ?? void 0,
+    description: product.description ?? "",
+    price: Number(product.price ?? 0),
+    currency: product.currency ?? "",
+    isHidden: isTrue(product.is_hidden)
+  };
+};
+const toProductGraphQLInput = (product) => {
+  const image = product.images.map((img) => {
+    if (!("url" in img)) {
+      throw new import_boom.Boom("Expected img for product to already be uploaded", { statusCode: 400 });
+    }
+    return { url: img.url.toString() };
+  });
+  const info = { name: product.name, media: { image } };
+  if (typeof product.isHidden !== "undefined") {
+    info.is_hidden = product.isHidden;
+  }
+  if (product.description) {
+    info.description = product.description;
+  }
+  if (product.url) {
+    info.url = product.url;
+  }
+  if (product.retailerId) {
+    info.retailer_id = product.retailerId;
+  }
+  if (typeof product.price !== "undefined" && product.price !== null) {
+    info.currency = product.currency;
+    info.price = product.price.toString();
+  }
+  if ("originCountryCode" in product) {
+    if (typeof product.originCountryCode === "undefined") {
+      info.compliance_category = "COUNTRY_ORIGIN_EXEMPT";
+    } else {
+      info.compliance_info = { country_code_origin: product.originCountryCode };
+    }
+  }
+  return info;
+};
+const parseCatalogGraphQL = (response) => {
+  const catalog = response?.product_catalog;
+  return {
+    products: (catalog?.products ?? []).map(parseProductGraphQL),
+    nextPageCursor: catalog?.paging?.after || void 0
+  };
+};
+const parseCollectionsGraphQL = (response) => ({
+  collections: (response?.collections ?? []).map((collection) => ({
+    id: collection.id,
+    name: collection.name ?? "",
+    products: (collection.products ?? []).map(parseProductGraphQL),
+    status: {
+      status: collection.status_info?.status ?? "",
+      canAppeal: isTrue(collection.status_info?.can_appeal)
+    }
+  }))
+});
 const parseCollectionsNode = (node) => {
   const collectionsNode = (0, import_WABinary.getBinaryNodeChild)(node, "collections");
   const collections = (0, import_WABinary.getBinaryNodeChildren)(collectionsNode, "collection").map((collectionNode) => {
@@ -250,10 +324,14 @@ const parseStatusInfo = (mediaNode) => {
 };
 // Annotate the CommonJS export names for ESM import in node:
 0 && (module.exports = {
+  parseCatalogGraphQL,
   parseCatalogNode,
+  parseCollectionsGraphQL,
   parseCollectionsNode,
   parseOrderDetailsNode,
+  parseProductGraphQL,
   parseProductNode,
+  toProductGraphQLInput,
   toProductNode,
   uploadingNecessaryImages,
   uploadingNecessaryImagesOfProduct

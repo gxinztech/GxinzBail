@@ -1,4 +1,3 @@
-"use strict";
 var __create = Object.create;
 var __defProp = Object.defineProperty;
 var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
@@ -30,11 +29,12 @@ var __toCommonJS = (mod) => __copyProps(__defProp({}, "__esModule", { value: tru
 var lib_exports = {};
 __export(lib_exports, {
   default: () => lib_default,
-  makeWASocket: () => import_Socket.default
+  makeWASocket: () => import_Socket.default,
+  proto: () => import_protococktail.proto
 });
 module.exports = __toCommonJS(lib_exports);
 var import_Socket = __toESM(require("./Socket/index.js"));
-__reExport(lib_exports, require("../WAProto/index.js"), module.exports);
+var import_protococktail = require("../vendor/protococktail.cjs");
 __reExport(lib_exports, require("./Utils/index.js"), module.exports);
 __reExport(lib_exports, require("./Types/index.js"), module.exports);
 __reExport(lib_exports, require("./Defaults/index.js"), module.exports);
@@ -45,7 +45,7 @@ var lib_default = import_Socket.default;
 // Annotate the CommonJS export names for ESM import in node:
 0 && (module.exports = {
   makeWASocket,
-  ...require("../WAProto/index.js"),
+  proto,
   ...require("./Utils/index.js"),
   ...require("./Types/index.js"),
   ...require("./Defaults/index.js"),

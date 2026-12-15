@@ -1,4 +1,3 @@
-"use strict";
 var __defProp = Object.defineProperty;
 var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
 var __getOwnPropNames = Object.getOwnPropertyNames;
@@ -21,6 +20,7 @@ __export(ciphertext_message_exports, {
   CiphertextMessage: () => CiphertextMessage
 });
 module.exports = __toCommonJS(ciphertext_message_exports);
+var import_legacy_crypto = require("./legacy-crypto.js");
 class CiphertextMessage {
   constructor() {
     this.UNSUPPORTED_VERSION = 1;

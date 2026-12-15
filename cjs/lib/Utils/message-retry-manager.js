@@ -1,4 +1,3 @@
-"use strict";
 var __defProp = Object.defineProperty;
 var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
 var __getOwnPropNames = Object.getOwnPropertyNames;
@@ -18,12 +17,13 @@ var __copyProps = (to, from, except, desc) => {
 var __toCommonJS = (mod) => __copyProps(__defProp({}, "__esModule", { value: true }), mod);
 var message_retry_manager_exports = {};
 __export(message_retry_manager_exports, {
+  DEFAULT_RECENT_MESSAGE_CACHE_SIZE: () => DEFAULT_RECENT_MESSAGE_CACHE_SIZE,
   MessageRetryManager: () => MessageRetryManager,
   RetryReason: () => RetryReason
 });
 module.exports = __toCommonJS(message_retry_manager_exports);
 var import_lru_cache = require("lru-cache");
-const RECENT_MESSAGES_SIZE = 512;
+const DEFAULT_RECENT_MESSAGE_CACHE_SIZE = 256;
 const MESSAGE_KEY_SEPARATOR = "\0";
 const RECREATE_SESSION_TIMEOUT = 60 * 60 * 1e3;
 const PHONE_REQUEST_DELAY = 3e3;
@@ -46,31 +46,30 @@ var RetryReason;
 })(RetryReason || (RetryReason = {}));
 const MAC_ERROR_CODES = /* @__PURE__ */ new Set([RetryReason.SignalErrorInvalidMessage, RetryReason.SignalErrorBadMac]);
 class MessageRetryManager {
-  constructor(logger, maxMsgRetryCount) {
+  constructor(logger, maxMsgRetryCount, recentMessageCache = {}) {
     this.logger = logger;
-    this.recentMessagesMap = new import_lru_cache.LRUCache({
-      max: RECENT_MESSAGES_SIZE,
-      ttl: 5 * 60 * 1e3,
-      ttlAutopurge: true,
-      dispose: (_value, key) => {
-        const separatorIndex = key.lastIndexOf(MESSAGE_KEY_SEPARATOR);
-        if (separatorIndex > -1) {
-          const messageId = key.slice(separatorIndex + MESSAGE_KEY_SEPARATOR.length);
-          this.messageKeyIndex.delete(messageId);
-        }
-      }
-    });
     this.messageKeyIndex = /* @__PURE__ */ new Map();
     this.sessionRecreateHistory = new import_lru_cache.LRUCache({
+      // M12: bound the cache. Without a max, a server that targets us with a
+      // stream of unique-jid identity changes could grow this map without
+      // bound. 10k entries × ~32 bytes per jid + timestamp = ~320 KB ceiling.
+      max: 1e4,
       ttl: RECREATE_SESSION_TIMEOUT * 2,
       ttlAutopurge: true
     });
     this.retryCounters = new import_lru_cache.LRUCache({
+      // M12: bound the cache (see sessionRecreateHistory above).
+      max: 1e4,
       ttl: 15 * 60 * 1e3,
       ttlAutopurge: true,
       updateAgeOnGet: true
     });
     this.baseKeys = new import_lru_cache.LRUCache({
+      max: 1024,
+      ttl: 15 * 60 * 1e3,
+      ttlAutopurge: true
+    });
+    this.groupStatusIds = new import_lru_cache.LRUCache({
       max: 1024,
       ttl: 15 * 60 * 1e3,
       ttlAutopurge: true
@@ -86,19 +85,54 @@ class MessageRetryManager {
       phoneRequests: 0
     };
     this.maxMsgRetryCount = maxMsgRetryCount;
+    let max = DEFAULT_RECENT_MESSAGE_CACHE_SIZE;
+    const { maxMessages, ttlMs } = recentMessageCache;
+    if (maxMessages !== void 0) {
+      if (Number.isFinite(maxMessages) && maxMessages >= 1) {
+        max = Math.floor(maxMessages);
+      } else {
+        logger.warn({ maxMessages }, "invalid recentMessageCache.maxMessages, using the default");
+      }
+    }
+    const ttl = ttlMs !== void 0 && Number.isFinite(ttlMs) && ttlMs > 0 ? Math.ceil(ttlMs) : void 0;
+    this.recentMessagesMap = new import_lru_cache.LRUCache({
+      max,
+      ...ttl ? { ttl, ttlAutopurge: true } : {},
+      dispose: (_value, key) => {
+        const separatorIndex = key.lastIndexOf(MESSAGE_KEY_SEPARATOR);
+        if (separatorIndex > -1) {
+          const messageId = key.slice(separatorIndex + MESSAGE_KEY_SEPARATOR.length);
+          this.messageKeyIndex.delete(messageId);
+        }
+      }
+    });
   }
   /**
    * Add a recent message to the cache for retry handling
    */
-  addRecentMessage(to, id, message) {
+  addRecentMessage(to, id, message, options) {
     const key = { to, id };
     const keyStr = this.keyToString(key);
     this.recentMessagesMap.set(keyStr, {
       message,
-      timestamp: Date.now()
+      timestamp: Date.now(),
+      ...options?.groupStatus ? { groupStatus: true } : {}
     });
     this.messageKeyIndex.set(id, keyStr);
+    if (options?.groupStatus) {
+      this.groupStatusIds.set(keyStr, true);
+    }
     this.logger.debug(`Added message to retry cache: ${to}/${id}`);
+  }
+  /**
+   * Drop a message from the cache, e.g. once it is revoked, so a later retry
+   * receipt cannot resend its content
+   */
+  deleteRecentMessage(to, id) {
+    const keyStr = this.keyToString({ to, id });
+    this.recentMessagesMap.delete(keyStr);
+    if (this.messageKeyIndex.get(id) === keyStr)
+      this.messageKeyIndex.delete(id);
   }
   /**
    * Get a recent message from the cache
@@ -107,6 +141,10 @@ class MessageRetryManager {
     const key = { to, id };
     const keyStr = this.keyToString(key);
     return this.recentMessagesMap.get(keyStr);
+  }
+  /** True when the message was sent as a group status, even after its cache entry was removed */
+  isGroupStatusMessage(to, id) {
+    return this.groupStatusIds.has(this.keyToString({ to, id }));
   }
   /**
    * Check if a session should be recreated based on retry count, history, and error code.
@@ -179,11 +217,36 @@ class MessageRetryManager {
   getRetryCount(messageId) {
     return this.retryCounters.get(messageId) || 0;
   }
+  /** Restore a persisted retry count, without lowering the in-memory one */
+  restoreRetryCount(messageId, retryCount) {
+    if (retryCount > this.getRetryCount(messageId)) {
+      this.retryCounters.set(messageId, retryCount);
+    }
+  }
   /**
    * Check if message has exceeded maximum retry attempts
    */
   hasExceededMaxRetries(messageId) {
     return this.getRetryCount(messageId) >= this.maxMsgRetryCount;
+  }
+  /**
+   * Atomic check-and-increment: returns `{ proceed: true, count }` if the
+   * retry attempt is allowed (and the counter was incremented), or
+   * `{ proceed: false, count }` if the message is already at or past the
+   * retry limit. JavaScript's single-threaded execution model means the
+   * read+increment happens within one sync block — no external await can
+   * interleave. Prefer this over calling `hasExceededMaxRetries` followed
+   * by `incrementRetryCount` separately (M12 fold).
+   */
+  tryIncrement(messageId) {
+    const current = this.getRetryCount(messageId);
+    if (current >= this.maxMsgRetryCount) {
+      return { proceed: false, count: current };
+    }
+    const next = current + 1;
+    this.retryCounters.set(messageId, next);
+    this.statistics.totalRetries++;
+    return { proceed: true, count: next };
   }
   /**
    * Mark retry as successful
@@ -195,11 +258,11 @@ class MessageRetryManager {
     this.removeRecentMessage(messageId);
   }
   /**
-   * Mark retry as failed
+   * Mark retry as failed. The counter stays until it expires, so that another delivery
+   * of the same message does not start over.
    */
   markRetryFailed(messageId) {
     this.statistics.failedRetries++;
-    this.retryCounters.delete(messageId);
     this.cancelPendingPhoneRequest(messageId);
     this.removeRecentMessage(messageId);
   }
@@ -232,6 +295,7 @@ class MessageRetryManager {
     this.sessionRecreateHistory.clear();
     this.retryCounters.clear();
     this.baseKeys.clear();
+    this.groupStatusIds.clear();
     for (const messageId of Object.keys(this.pendingPhoneRequests)) {
       this.cancelPendingPhoneRequest(messageId);
     }
@@ -249,7 +313,7 @@ class MessageRetryManager {
   }
   hasSameBaseKey(addr, msgId, baseKey) {
     const stored = this.baseKeys.get(`${addr}:${msgId}`);
-    if (!stored || stored.length !== baseKey.length) {
+    if (stored?.length !== baseKey.length) {
       return false;
     }
     for (let i = 0; i < stored.length; i++) {
@@ -275,6 +339,7 @@ class MessageRetryManager {
 }
 // Annotate the CommonJS export names for ESM import in node:
 0 && (module.exports = {
+  DEFAULT_RECENT_MESSAGE_CACHE_SIZE,
   MessageRetryManager,
   RetryReason
 });

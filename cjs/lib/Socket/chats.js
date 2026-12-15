@@ -1,4 +1,3 @@
-"use strict";
 var __create = Object.create;
 var __defProp = Object.defineProperty;
 var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
@@ -34,12 +33,16 @@ __export(chats_exports, {
 module.exports = __toCommonJS(chats_exports);
 var import_node_cache = __toESM(require("@cacheable/node-cache"));
 var import_boom = require("@hapi/boom");
-var import_WAProto = require("../../WAProto/index.js");
+var import_protococktail = require("../../vendor/protococktail.cjs");
 var import_Defaults = require("../Defaults/index.js");
 var import_Types = require("../Types/index.js");
 var import_State = require("../Types/State.js");
 var import_Utils = require("../Utils/index.js");
+var import_app_state = require("../Utils/app-state.js");
+var import_chat_assignment = require("../Utils/chat-assignment.js");
+var import_group_history_toggle = require("../Utils/group-history-toggle.js");
 var import_make_mutex = require("../Utils/make-mutex.js");
+var import_message_secret_store = require("../Utils/message-secret-store.js");
 var import_process_message = __toESM(require("../Utils/process-message.js"));
 var import_tc_token_utils = require("../Utils/tc-token-utils.js");
 var import_WABinary = require("../WABinary/index.js");
@@ -55,7 +58,7 @@ const buildProfilePictureQueryContent = (type, tcTokenContent) => {
 const makeChatsSocket = (config) => {
   const { logger, markOnlineOnConnect, fireInitQueries, appStateMacVerification, shouldIgnoreJid, shouldSyncHistoryMessage, getMessage } = config;
   const sock = (0, import_socket.makeSocket)(config);
-  const { ev, ws, authState, generateMessageTag, sendNode, query, signalRepository, onUnexpectedError, sendUnifiedSession, registerSocketEndHandler } = sock;
+  const { ev, ws, authState, generateMessageTag, sendNode, query, signalRepository, onUnexpectedError, sendUnifiedSession, registerSocketEndHandler, registerConnectionEndHandler, getMediaHost } = sock;
   const getLIDForPN = signalRepository.lidMapping.getLIDForPN.bind(signalRepository.lidMapping);
   let privacySettings;
   const serverProps = {
@@ -67,9 +70,9 @@ const makeChatsSocket = (config) => {
     lidTrustedTokenIssueToLid: false
   };
   let syncState = import_State.SyncState.Connecting;
-  const messageMutex = (0, import_make_mutex.makeMutex)();
-  const receiptMutex = (0, import_make_mutex.makeMutex)();
-  const appStatePatchMutex = (0, import_make_mutex.makeMutex)();
+  const messageMutex = (0, import_make_mutex.makeKeyedMutex)();
+  const receiptMutex = (0, import_make_mutex.makeKeyedMutex)();
+  const appStatePatchMutex = (0, import_make_mutex.makeKeyedMutex)();
   const notificationMutex = (0, import_make_mutex.makeMutex)();
   let awaitingSyncTimeout;
   const historySyncStatus = {
@@ -78,18 +81,24 @@ const makeChatsSocket = (config) => {
   };
   let historySyncPausedTimeout;
   const blockedCollections = /* @__PURE__ */ new Set();
+  let appStateConnection = 0;
   const placeholderResendCache = config.placeholderResendCache || new import_node_cache.default({
     stdTTL: import_Defaults.DEFAULT_CACHE_TTLS.MSG_RETRY,
     // 1 hour
     useClones: false
   });
+  const processedMessageCache = new import_node_cache.default({
+    stdTTL: 10 * 60,
+    useClones: false
+  });
+  const messageSecretStore = new import_message_secret_store.MessageSecretStore(authState.keys, () => authState.creds.me?.id, logger, signalRepository.lidMapping);
   const getAppStateSyncKey = async (keyId) => {
     const { [keyId]: key } = await authState.keys.get("app-state-sync-key", [keyId]);
     return key;
   };
   const fetchPrivacySettings = async (force = false) => {
     if (!privacySettings || force) {
-      const { content } = await query({
+      const reply = await query({
         tag: "iq",
         attrs: {
           xmlns: "privacy",
@@ -98,7 +107,10 @@ const makeChatsSocket = (config) => {
         },
         content: [{ tag: "privacy", attrs: {} }]
       });
-      privacySettings = (0, import_WABinary.reduceBinaryNodeToDictionary)(content?.[0], "category");
+      const privacy = (0, import_WABinary.getBinaryNodeChild)(reply, "privacy");
+      if (!privacy)
+        throw new import_boom.Boom("missing privacy settings in query response", { statusCode: 502 });
+      privacySettings = (0, import_WABinary.reduceBinaryNodeToDictionary)(privacy, "category");
     }
     return privacySettings;
   };
@@ -417,126 +429,140 @@ const makeChatsSocket = (config) => {
   const newAppStateChunkHandler = (isInitialSync) => {
     return {
       onMutation(mutation) {
+        void messageSecretStore.applySyncAction(mutation);
         (0, import_Utils.processSyncAction)(mutation, ev, authState.creds.me, isInitialSync ? { accountSettings: authState.creds.accountSettings } : void 0, logger);
       }
     };
   };
-  const resyncAppState = ev.createBufferedFunction(async (collections, isInitialSync) => {
-    const appStateSyncKeyCache = /* @__PURE__ */ new Map();
-    const getCachedAppStateSyncKey = async (keyId) => {
-      if (appStateSyncKeyCache.has(keyId)) {
-        return appStateSyncKeyCache.get(keyId) ?? void 0;
+  const appStateQuery = async (collection) => {
+    const reply = await query({
+      tag: "iq",
+      attrs: { to: import_WABinary.S_WHATSAPP_NET, xmlns: "w:sync:app:state", type: "set" },
+      content: [{ tag: "sync", attrs: {}, content: [collection] }]
+    });
+    const response = (0, import_WABinary.getBinaryNodeChild)((0, import_WABinary.getBinaryNodeChild)(reply, "sync"), "collection");
+    if (response?.attrs.type === "error") {
+      (0, import_WABinary.assertNodeErrorFree)(response);
+      throw new import_boom.Boom("app-state collection request failed", { statusCode: 502 });
+    }
+    return reply;
+  };
+  let lastDirectory;
+  const readAppState = async (name) => {
+    const { [name]: state } = await authState.keys.get("app-state-sync-version", [name]);
+    if (!state)
+      return (0, import_Utils.newLTHashState)();
+    if (name === "regular" && !state.chatAssignments && lastDirectory?.version === state.version && Buffer.from(lastDirectory.hash).equals(state.hash)) {
+      return { ...state, chatAssignments: lastDirectory.chatAssignments };
+    }
+    return (0, import_Utils.ensureLTHashStateVersion)(state);
+  };
+  const saveAppState = async (name, state) => {
+    await authState.keys.set({ "app-state-sync-version": { [name]: state } });
+    if (name === "regular") {
+      lastDirectory = { version: state.version, hash: state.hash, chatAssignments: state.chatAssignments };
+    }
+  };
+  const isAppStateConnectionActive = (connection) => connection === appStateConnection && ws.isOpen;
+  const syncAppStateCollection = async (name, isInitialSync, connection, ensureAssignments = false) => {
+    const saved = await readAppState(name);
+    const initialVersion = saved.version;
+    const rebuild = ensureAssignments && !saved.chatAssignments?.complete;
+    let state = rebuild ? (0, import_Utils.newLTHashState)() : saved;
+    let complete = !state.version || !!state.chatAssignments?.complete;
+    const pending = [];
+    let replaced = false;
+    const mutations = /* @__PURE__ */ Object.create(null);
+    let attempts = 0;
+    let committed = false;
+    const savePage = async (next, { snapshot, hasMorePatches: more, patches }) => {
+      if (name !== "regular") {
+        if (snapshot || patches.length) {
+          await saveAppState(name, next.state);
+          state = next.state;
+        }
+        return true;
       }
-      const key = await getAppStateSyncKey(keyId);
-      appStateSyncKeyCache.set(keyId, key ?? null);
-      return key;
+      if (rebuild && !more && next.state.version < initialVersion) {
+        throw new import_boom.Boom("Incomplete regular app-state sync", { statusCode: 409 });
+      }
+      if (!snapshot && !patches.length && !rebuild && state === saved && saved.version)
+        return true;
+      if (snapshot)
+        complete = true;
+      const { agents, chats, updates } = await (0, import_chat_assignment.applyAssignments)(snapshot ? void 0 : state.chatAssignments, next.assignments, signalRepository.lidMapping, authState.creds.me, next.historicalAssignments);
+      if (!isAppStateConnectionActive(connection))
+        return false;
+      next.state.chatAssignments = { agents, chats, complete: complete && !more };
+      if (!rebuild || !more)
+        await saveAppState(name, next.state);
+      state = next.state;
+      if (snapshot) {
+        pending.length = 0;
+        replaced = true;
+      }
+      for (const update of updates)
+        pending.push(update);
+      return true;
     };
-    const initialVersionMap = {};
-    const globalMutationMap = {};
-    await authState.keys.transaction(async () => {
-      const collectionsToHandle = new Set(collections);
-      const attemptsMap = {};
-      const forceSnapshotCollections = /* @__PURE__ */ new Set();
-      while (collectionsToHandle.size) {
-        const states = {};
-        const nodes = [];
-        for (const name of collectionsToHandle) {
-          const result2 = await authState.keys.get("app-state-sync-version", [name]);
-          let state = result2[name];
-          if (state) {
-            state = (0, import_Utils.ensureLTHashStateVersion)(state);
-            if (typeof initialVersionMap[name] === "undefined") {
-              initialVersionMap[name] = state.version;
-            }
-          } else {
-            state = (0, import_Utils.newLTHashState)();
-          }
-          states[name] = state;
-          const shouldForceSnapshot = forceSnapshotCollections.has(name);
-          if (shouldForceSnapshot) {
-            forceSnapshotCollections.delete(name);
-          }
-          logger.info(`resyncing ${name} from v${state.version}${shouldForceSnapshot ? " (forcing snapshot)" : ""}`);
-          nodes.push({
+    try {
+      while (isAppStateConnectionActive(connection)) {
+        try {
+          const reply = await appStateQuery({
             tag: "collection",
             attrs: {
               name,
-              version: state.version.toString(),
-              // return snapshot if syncing from scratch or forcing after a failed attempt
-              return_snapshot: (shouldForceSnapshot || !state.version).toString()
+              version: String(state.version),
+              return_snapshot: String(attempts > 0 || !state.version)
             }
           });
-        }
-        const result = await query({
-          tag: "iq",
-          attrs: {
-            to: import_WABinary.S_WHATSAPP_NET,
-            xmlns: "w:sync:app:state",
-            type: "set"
-          },
-          content: [
-            {
-              tag: "sync",
-              attrs: {},
-              content: nodes
-            }
-          ]
-        });
-        const decoded = await (0, import_Utils.extractSyncdPatches)(result, config?.options);
-        for (const key in decoded) {
-          const name = key;
-          const { patches, hasMorePatches, snapshot } = decoded[name];
-          try {
-            if (snapshot) {
-              const { state: newState, mutationMap } = await (0, import_Utils.decodeSyncdSnapshot)(name, snapshot, getCachedAppStateSyncKey, initialVersionMap[name], appStateMacVerification.snapshot, logger);
-              states[name] = newState;
-              Object.assign(globalMutationMap, mutationMap);
-              logger.info(`restored state of ${name} from snapshot to v${newState.version} with mutations`);
-              await authState.keys.set({ "app-state-sync-version": { [name]: newState } });
-            }
-            if (patches.length) {
-              const { state: newState, mutationMap } = await (0, import_Utils.decodePatches)(name, patches, states[name], getCachedAppStateSyncKey, config.options, initialVersionMap[name], logger, appStateMacVerification.patch);
-              await authState.keys.set({ "app-state-sync-version": { [name]: newState } });
-              logger.info(`synced ${name} to v${newState.version}`);
-              initialVersionMap[name] = newState.version;
-              Object.assign(globalMutationMap, mutationMap);
-            }
-            if (hasMorePatches) {
-              logger.info(`${name} has more patches...`);
-            } else {
-              collectionsToHandle.delete(name);
-            }
-          } catch (error) {
-            attemptsMap[name] = (attemptsMap[name] || 0) + 1;
-            const logData = {
-              name,
-              attempt: attemptsMap[name],
-              version: states[name].version,
-              statusCode: error.output?.statusCode,
-              errorType: error.name,
-              error: error.stack
-            };
-            if ((0, import_Utils.isMissingKeyError)(error) && attemptsMap[name] >= import_Utils.MAX_SYNC_ATTEMPTS) {
-              logger.warn(logData, `${name} blocked on missing key from v${states[name].version}, parking after ${attemptsMap[name]} attempts`);
-              blockedCollections.add(name);
-              collectionsToHandle.delete(name);
-            } else if ((0, import_Utils.isMissingKeyError)(error)) {
-              logger.info(logData, `${name} blocked on missing key from v${states[name].version}, retrying with snapshot`);
-              forceSnapshotCollections.add(name);
-            } else if ((0, import_Utils.isAppStateSyncIrrecoverable)(error, attemptsMap[name])) {
-              logger.warn(logData, `failed to sync ${name} from v${states[name].version}, giving up`);
-              collectionsToHandle.delete(name);
-            } else {
-              logger.info(logData, `failed to sync ${name} from v${states[name].version}, forcing snapshot retry`);
-              forceSnapshotCollections.add(name);
-            }
+          const { [name]: page } = await (0, import_Utils.extractSyncdPatches)(reply, config.options, getMediaHost());
+          if (!page)
+            throw new import_boom.Boom("missing app-state collection in query response", { statusCode: 502 });
+          const next = await (0, import_app_state.applyAppStatePage)(name, page, state, (ids) => Promise.resolve(authState.keys.get("app-state-sync-key", ids)), config.options, getMediaHost(), rebuild ? { snapshot: true, patch: true } : appStateMacVerification, initialVersion);
+          if (!isAppStateConnectionActive(connection))
+            return void 0;
+          if (page.hasMorePatches && next.state.version <= state.version) {
+            throw new import_boom.Boom("app-state pagination did not advance", { statusCode: 502 });
           }
+          if (!await savePage(next, page))
+            return void 0;
+          Object.assign(mutations, next.mutations);
+          attempts = 0;
+          if (!page.hasMorePatches) {
+            blockedCollections.delete(name);
+            committed = true;
+            return state;
+          }
+        } catch (err) {
+          if (!isAppStateConnectionActive(connection))
+            return void 0;
+          attempts += 1;
+          logger.warn({ err, name, attempts, version: state.version }, "app-state page failed");
+          if (!(0, import_Utils.isAppStateSyncIrrecoverable)(err, attempts))
+            continue;
+          if ((0, import_Utils.isMissingKeyError)(err))
+            blockedCollections.add(name);
+          return void 0;
         }
       }
-    }, authState?.creds?.me?.id || "resync-app-state");
-    const { onMutation } = newAppStateChunkHandler(isInitialSync);
-    for (const key in globalMutationMap) {
-      onMutation(globalMutationMap[key]);
+    } finally {
+      if (!rebuild || committed) {
+        const { onMutation } = newAppStateChunkHandler(isInitialSync);
+        for (const mutation of Object.values(mutations))
+          onMutation(mutation);
+        const missing = replaced ? await (0, import_chat_assignment.missingAfterSnapshot)(saved.chatAssignments, state.chatAssignments, pending, signalRepository.lidMapping, authState.creds.me) : [];
+        for (const update of [...missing, ...pending])
+          (0, import_chat_assignment.emitAssignmentUpdate)(ev, update);
+      }
+    }
+  };
+  const resyncAppState = ev.createBufferedFunction(async (collections, isInitialSync) => {
+    const connection = appStateConnection;
+    for (const name of new Set(collections)) {
+      if (!isAppStateConnectionActive(connection))
+        return;
+      await appStatePatchMutex.mutex(name, () => syncAppStateCollection(name, isInitialSync, connection));
     }
   });
   const profilePictureUrl = async (jid, type = "preview", timeoutMs) => {
@@ -648,7 +674,7 @@ const makeChatsSocket = (config) => {
         lastSeen: attrs.last && attrs.last !== "deny" ? +attrs.last : void 0,
         groupOnlineCount: attrs.count ? +attrs.count : void 0
       };
-    } else if (Array.isArray(content)) {
+    } else if (Array.isArray(content) && content[0]) {
       const [firstChild] = content;
       let type = firstChild.tag;
       if (type === "paused") {
@@ -665,65 +691,62 @@ const makeChatsSocket = (config) => {
       ev.emit("presence.update", { id: jid, presences: { [participant]: presence } });
     }
   };
-  const appPatch = async (patchCreate) => {
-    const name = patchCreate.type;
+  const appPatch = ev.createBufferedFunction(async (patchCreate) => {
+    const { type: name, index, syncAction, apiVersion } = patchCreate;
     const myAppStateKeyId = authState.creds.myAppStateKeyId;
     if (!myAppStateKeyId) {
       throw new import_boom.Boom("App state key not present!", { statusCode: 400 });
     }
-    let initial;
-    let encodeResult;
-    await appStatePatchMutex.mutex(async () => {
-      await authState.keys.transaction(async () => {
-        logger.debug({ patch: patchCreate }, "applying app patch");
-        await resyncAppState([name], false);
-        const { [name]: currentSyncVersion } = await authState.keys.get("app-state-sync-version", [name]);
-        initial = currentSyncVersion ? (0, import_Utils.ensureLTHashStateVersion)(currentSyncVersion) : (0, import_Utils.newLTHashState)();
-        encodeResult = await (0, import_Utils.encodeSyncdPatch)(patchCreate, myAppStateKeyId, initial, getAppStateSyncKey);
-        const { patch, state } = encodeResult;
-        const node = {
-          tag: "iq",
-          attrs: {
-            to: import_WABinary.S_WHATSAPP_NET,
-            type: "set",
-            xmlns: "w:sync:app:state"
-          },
-          content: [
-            {
-              tag: "sync",
-              attrs: {},
-              content: [
-                {
-                  tag: "collection",
-                  attrs: {
-                    name,
-                    version: (state.version - 1).toString(),
-                    return_snapshot: "false"
-                  },
-                  content: [
-                    {
-                      tag: "patch",
-                      attrs: {},
-                      content: import_WAProto.proto.SyncdPatch.encode(patch).finish()
-                    }
-                  ]
-                }
-              ]
-            }
-          ]
-        };
-        await query(node);
-        await authState.keys.set({ "app-state-sync-version": { [name]: state } });
-      }, authState?.creds?.me?.id || "app-patch");
-    });
-    if (config.emitOwnEvents) {
-      const { onMutation } = newAppStateChunkHandler(false);
-      const { mutationMap } = await (0, import_Utils.decodePatches)(name, [{ ...encodeResult.patch, version: { version: encodeResult.state.version } }], initial, getAppStateSyncKey, config.options, void 0, logger);
-      for (const key in mutationMap) {
-        onMutation(mutationMap[key]);
+    const connection = appStateConnection;
+    const assertConnection = () => {
+      if (!isAppStateConnectionActive(connection)) {
+        throw new import_boom.Boom("Connection Closed", { statusCode: import_Types.DisconnectReason.connectionClosed });
       }
-    }
-  };
+    };
+    await appStatePatchMutex.mutex(name, async () => {
+      const assignment = name === "regular" && (index[0] === "agentChatAssignment" || index[0] === "deviceAgent");
+      const initial = await syncAppStateCollection(name, false, connection, assignment);
+      assertConnection();
+      if (!initial)
+        throw new import_boom.Boom("app-state collection is not synchronized", { statusCode: 409 });
+      const { patch, state } = await (0, import_Utils.encodeSyncdPatch)(patchCreate, myAppStateKeyId, initial, getAppStateSyncKey);
+      assertConnection();
+      await appStateQuery({
+        tag: "collection",
+        attrs: { name, version: String(initial.version), return_snapshot: "false" },
+        content: [{ tag: "patch", attrs: {}, content: import_protococktail.proto.SyncdPatch.encode(patch).finish() }]
+      });
+      assertConnection();
+      const mutation = {
+        index,
+        operation: patchCreate.operation,
+        // round trip through the wire format: SyncActionData.fromObject drops the hand-coded field 97
+        syncAction: (0, import_group_history_toggle.decodeSyncActionData)((0, import_group_history_toggle.encodeSyncActionData)({
+          index: Buffer.from(JSON.stringify(index)),
+          value: syncAction,
+          version: apiVersion
+        }))
+      };
+      if (assignment) {
+        const { agents, chats, updates } = await (0, import_chat_assignment.applyAssignments)(initial.chatAssignments, [mutation], signalRepository.lidMapping, authState.creds.me);
+        assertConnection();
+        state.chatAssignments = { agents, chats, complete: !!initial.chatAssignments?.complete };
+        await saveAppState(name, state);
+        if (config.emitOwnEvents) {
+          for (const update of updates)
+            (0, import_chat_assignment.emitAssignmentUpdate)(ev, update);
+        }
+        return;
+      }
+      await saveAppState(name, state);
+      if (config.emitOwnEvents) {
+        const { onMutation } = newAppStateChunkHandler(false);
+        onMutation(mutation);
+      } else {
+        void messageSecretStore.applySyncAction(mutation);
+      }
+    });
+  });
   const fetchProps = async () => {
     const resultNode = await query({
       tag: "iq",
@@ -793,6 +816,44 @@ const makeChatsSocket = (config) => {
       contact: null
     }, jid);
   };
+  const readAssignments = () => appStatePatchMutex.mutex("regular", async () => {
+    const saved = await readAppState("regular");
+    if (saved.chatAssignments?.complete)
+      return saved.chatAssignments;
+    const rebuilt = await syncAppStateCollection("regular", false, appStateConnection, true);
+    if (!rebuilt?.chatAssignments?.complete) {
+      throw new import_boom.Boom("Business chat assignments are not synchronized", { statusCode: 409 });
+    }
+    return rebuilt.chatAssignments;
+  });
+  const getAgents = async () => (await readAssignments()).agents.map((agent) => (0, import_chat_assignment.describeAgent)(agent, authState.creds.me));
+  const requireChat = (jid) => {
+    const chat = (0, import_chat_assignment.chatJid)(jid);
+    if (!chat)
+      throw new import_boom.Boom("Invalid chat JID", { statusCode: 400 });
+    return chat;
+  };
+  const getChatAssignment = async (jid) => {
+    const chat = requireChat(jid);
+    const { agents, chats } = await readAssignments();
+    const id = await (0, import_chat_assignment.assignedAgent)(chats, chat, signalRepository.lidMapping);
+    const agent = agents.find((agent2) => agent2.id === id);
+    return agent && (0, import_chat_assignment.describeAgent)(agent, authState.creds.me);
+  };
+  const getAssignedChats = async (agent) => {
+    const id = (0, import_chat_assignment.agentIdOf)(agent);
+    const { agents, chats } = await readAssignments();
+    if (!agents.some((agent2) => agent2.id === id))
+      return [];
+    return (0, import_chat_assignment.assignedChats)(chats, id, signalRepository.lidMapping);
+  };
+  const setChatAssignment = async (jid, agentId) => {
+    const chat = requireChat(jid);
+    const lid = (0, import_WABinary.isPnUser)(chat) ? await getLIDForPN(chat, { useUSync: false }) : null;
+    return chatModify({ chatAssignment: { agentId } }, lid || chat);
+  };
+  const assignChat = async (jid, agent) => setChatAssignment(jid, (0, import_chat_assignment.agentIdOf)(agent));
+  const unassignChat = (jid) => setChatAssignment(jid, "");
   const addLabel = (jid, labels) => {
     return chatModify({
       addLabel: {
@@ -859,7 +920,7 @@ const makeChatsSocket = (config) => {
     const shouldProcessHistoryMsg = historyMsg ? shouldSyncHistoryMessage(historyMsg) && import_Defaults.PROCESSABLE_HISTORY_TYPES.includes(historyMsg.syncType) : false;
     if (historyMsg && shouldProcessHistoryMsg) {
       const syncType = historyMsg.syncType;
-      if (syncType === import_WAProto.proto.HistorySync.HistorySyncType.INITIAL_BOOTSTRAP && !historySyncStatus.initialBootstrapComplete) {
+      if (syncType === import_protococktail.proto.HistorySync.HistorySyncType.INITIAL_BOOTSTRAP && !historySyncStatus.initialBootstrapComplete) {
         historySyncStatus.initialBootstrapComplete = true;
         ev.emit("messaging-history.status", {
           syncType,
@@ -867,7 +928,7 @@ const makeChatsSocket = (config) => {
           explicit: true
         });
       }
-      if (syncType === import_WAProto.proto.HistorySync.HistorySyncType.RECENT && historyMsg.progress === 100 && !historySyncStatus.recentSyncComplete) {
+      if (syncType === import_protococktail.proto.HistorySync.HistorySyncType.RECENT && historyMsg.progress === 100 && !historySyncStatus.recentSyncComplete) {
         historySyncStatus.recentSyncComplete = true;
         clearTimeout(historySyncPausedTimeout);
         historySyncPausedTimeout = void 0;
@@ -877,13 +938,13 @@ const makeChatsSocket = (config) => {
           explicit: true
         });
       }
-      if (syncType === import_WAProto.proto.HistorySync.HistorySyncType.RECENT && !historySyncStatus.recentSyncComplete) {
+      if (syncType === import_protococktail.proto.HistorySync.HistorySyncType.RECENT && !historySyncStatus.recentSyncComplete) {
         clearTimeout(historySyncPausedTimeout);
         historySyncPausedTimeout = setTimeout(() => {
           if (!historySyncStatus.recentSyncComplete) {
             historySyncStatus.recentSyncComplete = true;
             ev.emit("messaging-history.status", {
-              syncType: import_WAProto.proto.HistorySync.HistorySyncType.RECENT,
+              syncType: import_protococktail.proto.HistorySync.HistorySyncType.RECENT,
               status: "paused",
               explicit: false
             });
@@ -910,7 +971,10 @@ const makeChatsSocket = (config) => {
       if (syncState === import_State.SyncState.Syncing) {
         blockedCollections.clear();
         logger.info("Doing app state sync");
+        const connection = appStateConnection;
         await resyncAppState(import_Types.ALL_WA_PATCH_NAMES, true);
+        if (!isAppStateConnectionActive(connection))
+          return;
         syncState = import_State.SyncState.Online;
         logger.info("App state sync complete, transitioning to Online state and flushing buffer");
         ev.flush();
@@ -928,12 +992,18 @@ const makeChatsSocket = (config) => {
         signalRepository,
         shouldProcessHistoryMsg,
         placeholderResendCache,
+        processedMessageCache,
+        messageSecretStore,
         ev,
         creds: authState.creds,
         keyStore: authState.keys,
         logger,
         options: config.options,
-        getMessage
+        getMessage,
+        // Stage 11: thread the per-socket media-CDN host into
+        // history-sync downloads inside processMessage.
+        getMediaHost,
+        upsertType: type
       })
     ]);
     if (msg.message?.protocolMessage?.appStateSyncKeyShare && syncState === import_State.SyncState.Syncing) {
@@ -966,6 +1036,7 @@ const makeChatsSocket = (config) => {
   });
   ev.on("connection.update", ({ connection, receivedPendingNotifications }) => {
     if (connection === "close") {
+      messageSecretStore.close();
       blockedCollections.clear();
       clearTimeout(historySyncPausedTimeout);
       historySyncPausedTimeout = void 0;
@@ -986,8 +1057,8 @@ const makeChatsSocket = (config) => {
     syncState = import_State.SyncState.AwaitingInitialSync;
     logger.info("Connection is now AwaitingInitialSync, buffering events");
     ev.buffer();
-    const willSyncHistory = shouldSyncHistoryMessage(import_WAProto.proto.Message.HistorySyncNotification.create({
-      syncType: import_WAProto.proto.HistorySync.HistorySyncType.RECENT
+    const willSyncHistory = shouldSyncHistoryMessage(import_protococktail.proto.Message.HistorySyncNotification.create({
+      syncType: import_protococktail.proto.HistorySync.HistorySyncType.RECENT
     }));
     if (!willSyncHistory) {
       logger.info("History sync is disabled by config, not waiting for notification. Transitioning to Online.");
@@ -1035,20 +1106,27 @@ const makeChatsSocket = (config) => {
       logger.warn({ lid, pn, error }, "Failed to store LID-PN mapping");
     }
   });
-  registerSocketEndHandler(() => {
+  registerConnectionEndHandler(() => {
+    appStateConnection += 1;
     if (awaitingSyncTimeout) {
       clearTimeout(awaitingSyncTimeout);
       awaitingSyncTimeout = void 0;
     }
+    syncState = import_State.SyncState.Connecting;
+    privacySettings = void 0;
+  });
+  registerSocketEndHandler(() => {
     if (!config.placeholderResendCache && placeholderResendCache.close) {
       placeholderResendCache.close();
     }
-    syncState = import_State.SyncState.Connecting;
-    privacySettings = void 0;
+    if (processedMessageCache.close) {
+      processedMessageCache.close();
+    }
   });
   return {
     ...sock,
     serverProps,
+    messageSecretStore,
     createCallLink,
     getBotListV2,
     messageMutex,
@@ -1086,6 +1164,11 @@ const makeChatsSocket = (config) => {
     addOrEditContact,
     removeContact,
     placeholderResendCache,
+    getAgents,
+    getChatAssignment,
+    getAssignedChats,
+    assignChat,
+    unassignChat,
     addLabel,
     addChatLabel,
     removeChatLabel,

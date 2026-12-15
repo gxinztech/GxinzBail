@@ -1,4 +1,3 @@
-"use strict";
 var __create = Object.create;
 var __defProp = Object.defineProperty;
 var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
@@ -34,7 +33,19 @@ module.exports = __toCommonJS(identity_change_handler_exports);
 var import_node_cache = __toESM(require("@cacheable/node-cache"));
 var import_WABinary = require("../WABinary/index.js");
 var import_generics = require("./generics.js");
+const inFlightByDebounceCache = /* @__PURE__ */ new WeakMap();
+const inFlightSet = (ctx) => {
+  if (ctx.inFlightRefreshes)
+    return ctx.inFlightRefreshes;
+  let set = inFlightByDebounceCache.get(ctx.debounceCache);
+  if (!set) {
+    set = /* @__PURE__ */ new Set();
+    inFlightByDebounceCache.set(ctx.debounceCache, set);
+  }
+  return set;
+};
 async function handleIdentityChange(node, ctx) {
+  const inFlightRefreshes = inFlightSet(ctx);
   const from = node.attrs.from;
   if (!from) {
     return { action: "invalid_notification" };
@@ -58,6 +69,10 @@ async function handleIdentityChange(node, ctx) {
     ctx.logger.debug({ jid: from }, "skipping identity assert (debounced)");
     return { action: "debounced" };
   }
+  if (inFlightRefreshes.has(from)) {
+    ctx.logger.debug({ jid: from }, "skipping identity assert (refresh already in flight)");
+    return { action: "debounced" };
+  }
   ctx.debounceCache.set(from, true);
   const isOfflineNotification = !(0, import_generics.isStringNullOrEmpty)(node.attrs.offline);
   const hasExistingSession = await ctx.validateSession(from);
@@ -71,12 +86,15 @@ async function handleIdentityChange(node, ctx) {
     return { action: "skipped_offline" };
   }
   ctx.onBeforeSessionRefresh?.(from);
+  inFlightRefreshes.add(from);
   try {
     await ctx.assertSessions([from], true);
     return { action: "session_refreshed" };
   } catch (error) {
     ctx.logger.warn({ error, jid: from }, "failed to assert sessions after identity change");
     return { action: "session_refresh_failed", error };
+  } finally {
+    inFlightRefreshes.delete(from);
   }
 }
 // Annotate the CommonJS export names for ESM import in node:

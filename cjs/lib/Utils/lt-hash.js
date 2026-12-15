@@ -1,4 +1,3 @@
-"use strict";
 var __defProp = Object.defineProperty;
 var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
 var __getOwnPropNames = Object.getOwnPropertyNames;
@@ -21,8 +20,8 @@ __export(lt_hash_exports, {
   LT_HASH_ANTI_TAMPERING: () => LT_HASH_ANTI_TAMPERING
 });
 module.exports = __toCommonJS(lt_hash_exports);
-var import_whatsapp_rust_bridge = require("../../vendor/whatsapp-rust-bridge.cjs");
-const LT_HASH_ANTI_TAMPERING = new import_whatsapp_rust_bridge.LTHashAntiTampering();
+var import_baileys_core = require("baileys-core");
+const LT_HASH_ANTI_TAMPERING = new import_baileys_core.LTHashAntiTampering();
 // Annotate the CommonJS export names for ESM import in node:
 0 && (module.exports = {
   LT_HASH_ANTI_TAMPERING
