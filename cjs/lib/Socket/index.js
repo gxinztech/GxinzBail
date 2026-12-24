@@ -247,6 +247,23 @@ const makeWASocket = (config) => {
     await sock.relayMessage(jid, pesan, { messageId: penuh.key.id, additionalNodes: [BIZ_INTERAKTIF], useCachedGroupMetadata: options.useCachedGroupMetadata ?? true });
     return penuh;
   };
+  const editMessage = (jid, key, text, opsi = {}) => {
+    if (!key?.id) {
+      throw new Error("editMessage butuh key pesan yang mau diedit");
+    }
+    if (typeof text !== "string" || !text.trim()) {
+      throw new Error("Teks edit tidak boleh kosong");
+    }
+    return sendMessage(jid, { text, edit: key }, opsi);
+  };
+  const sendProgress = async (jid, text, opsi = {}) => {
+    const pesan = await sendMessage(jid, { text }, opsi);
+    const key = pesan?.key;
+    if (!key) {
+      throw new Error("Pesan progres gagal terkirim");
+    }
+    return { key, update: (teks) => editMessage(jid, key, teks, opsi) };
+  };
   const sendCarousel = (jid, data = {}, opsi = {}) => {
     const { body, footer, cards, cardType } = data;
     if (!Array.isArray(cards) || !cards.length) {
@@ -832,6 +849,8 @@ const makeWASocket = (config) => {
     sendAlbum,
     sendInteractive,
     sendCarousel,
+    editMessage,
+    sendProgress,
     sendPoll,
     sendMusic,
     sendHtml,

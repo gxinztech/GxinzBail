@@ -189,6 +189,21 @@ await sock.sendCarousel(jid, {
 
 The upstream form `sock.sendMessage(jid, { interactive: { carousel: { cards } } })` works too. Interactive messages are sent wrapped the way WhatsApp accepts them; sent plainly they were rejected by the server (ack 405/473). The button rules of upstream still apply: quick replies only (up to 10) or other buttons only (up to 3), never mixed. Images need `jimp` or `sharp` installed.
 
+### Edit and progress
+
+Edit the text of a message your bot sent, or show a message that updates itself while a job runs. WhatsApp only allows editing your own messages, for about 15 minutes.
+
+```js
+// plain edit
+const sent = await sock.sendMessage(jid, { text: 'Hello' })
+await sock.editMessage(jid, sent.key, 'Hello, edited')
+
+// progress message
+const p = await sock.sendProgress(jid, '⏳ Searching...')
+// ...do the work...
+await p.update('✅ Done')
+```
+
 ### Small helpers
 
 ```js
@@ -439,6 +454,7 @@ Newest first.
 
 #### Added
 - `sendCarousel`, and `sendMessage` with `interactive` is now sent wrapped the way WhatsApp accepts it (plain sends were rejected with ack 405/473).
+- `editMessage` and `sendProgress`: edit a sent message, or show a progress message that updates itself.
 - `sendMusic`: HTML card (artist, song, duration, cover) followed by playable audio. Options `tampilan`, `warna` and `kartu` (your own card HTML).
 - `sendHtml`: shows an HTML page right inside the chat, for mini games.
 - Checks for the latest WhatsApp Web version in the background so an outdated default does not cause a 405. Passing `version` yourself still wins; turn the check off with `GXINZ_AUTO_VERSION=off`.
