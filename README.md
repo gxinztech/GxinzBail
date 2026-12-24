@@ -204,6 +204,18 @@ const p = await sock.sendProgress(jid, '⏳ Searching...')
 await p.update('✅ Done')
 ```
 
+### HTML check
+
+`sendHtml` now measures the page in bytes, and `checkHtml` lets you check a page before sending it. These rules come from what other developers observed in the WhatsApp card view, so treat them as hints, not guarantees.
+
+```js
+const r = sock.checkHtml(html)
+// { ok, bytes, problems: [...], warnings: [...] }
+if (!r.ok) console.log(r.problems)
+```
+
+It flags: a page over the size limit (WhatsApp drops big messages silently), remote resources and network calls (the page runs without network), storage APIs, and animation loops with nothing to stop them.
+
 ### Small helpers
 
 ```js
@@ -455,6 +467,7 @@ Newest first.
 #### Added
 - `sendCarousel`, and `sendMessage` with `interactive` is now sent wrapped the way WhatsApp accepts it (plain sends were rejected with ack 405/473).
 - `editMessage` and `sendProgress`: edit a sent message, or show a progress message that updates itself.
+- `checkHtml`: check an HTML page before `sendHtml`. `sendHtml` now measures size in bytes instead of characters.
 - `sendMusic`: HTML card (artist, song, duration, cover) followed by playable audio. Options `tampilan`, `warna` and `kartu` (your own card HTML).
 - `sendHtml`: shows an HTML page right inside the chat, for mini games.
 - Checks for the latest WhatsApp Web version in the background so an outdated default does not cause a 405. Passing `version` yourself still wins; turn the check off with `GXINZ_AUTO_VERSION=off`.

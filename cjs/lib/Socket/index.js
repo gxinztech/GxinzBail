@@ -37,6 +37,7 @@ var import_WAProto = require("../../WAProto/index.js");
 var import_Defaults = require("../Defaults/index.js");
 var import_messages = require("../Utils/messages.js");
 var import_messages2 = require("../Utils/messages.js");
+var import_html_check = require("../Utils/html-check.js");
 var import_send_limiter = require("../Utils/send-limiter.js");
 var import_communities = require("./communities.js");
 var import_rich = require("./rich.js");
@@ -697,8 +698,8 @@ const makeWASocket = (config) => {
     if (typeof html !== "string" || !html.trim()) {
       throw new Error("HTML tidak boleh kosong");
     }
-    if (html.length > 6e5) {
-      throw new Error("HTML terlalu besar (maksimal sekitar 600 KB)");
+    if (Buffer.byteLength(html, "utf-8") > 6e5) {
+      throw new Error("HTML terlalu besar (maksimal sekitar 600 KB, dihitung dalam byte)");
     }
     const { title = "", responseId, botJid = "867051314767696@bot" } = opsi;
     const data = Buffer.from(JSON.stringify({
@@ -854,6 +855,7 @@ const makeWASocket = (config) => {
     sendPoll,
     sendMusic,
     sendHtml,
+    checkHtml: import_html_check.checkHtml,
     sendQuiz,
     onPollVote,
     sendContact,

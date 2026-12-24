@@ -231,6 +231,7 @@ declare const makeWASocket: (config: UserFacingSocketConfig) => {
     }, opsi?: any) => Promise<any>;
     editMessage(jid: string, key: { id?: string | null; remoteJid?: string | null; fromMe?: boolean | null; participant?: string | null }, text: string, opsi?: { skipRateLimit?: boolean; [k: string]: unknown }): Promise<unknown>;
     sendProgress(jid: string, text: string, opsi?: { skipRateLimit?: boolean; [k: string]: unknown }): Promise<{ key: { id?: string | null; remoteJid?: string | null; fromMe?: boolean | null; participant?: string | null }; update: (text: string) => Promise<unknown> }>;
+    checkHtml(html: string): { ok: boolean; bytes: number; problems: string[]; warnings: string[] };
     cekIDSaluran: (link: string) => Promise<import("../Types/index.js").NewsletterMetadata | null>;
     sendAlbum: (jid: string, items: AlbumItem[], options?: any) => Promise<(import("../Types/index.js").WAMessage | undefined)[]>;
     sendInteractive: (jid: string, opsi: OpsiInteraktif, options?: any) => Promise<any>;
