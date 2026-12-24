@@ -172,6 +172,23 @@ await sock.sendMusic(jid, { audio: './lagu.mp3', cover: './cover.jpg', title: 'J
 
 By default (`tampilan: 'html'`) it sends an HTML card (artist, song, duration, and the cover if you pass one) followed by the playable audio. The card needs a WhatsApp that supports HTML messages, where it is not supported only a short text line shows. `tampilan: 'gambar'` sends the cover as an image (a generated one if you pass none) and the audio as a reply to it, `tampilan: 'polos'` sends the audio only. Use `warna: '#ff5599'` to change the accent colour, or pass `kartu: (data, esc) => '<html>...'` to build the card yourself (`data` has title, artist, duration and cover, use `esc` for any text you put in the HTML). `audio` and `cover` can be a Buffer, a file path or an http(s) URL. Keep the cover a small jpg (up to 500 KB). Without a cover, a simple one is generated for you (colour picked from the title). It works on any WhatsApp, the card look can vary a bit by version.
 
+### Carousel
+
+Swipeable cards. Each card needs an image or video and at least one button.
+
+```js
+await sock.sendCarousel(jid, {
+  body: 'Pick a card',
+  footer: 'Shop',
+  cards: [
+    { image: { url: 'https://example.com/a.jpg' }, title: 'Card 1', body: 'First', buttons: [{ type: 'cta_url', text: 'Open', url: 'https://example.com' }] },
+    { image: buffer, title: 'Card 2', body: 'Second', buttons: [{ type: 'quick_reply', id: 'b', text: 'Pick' }] }
+  ]
+})
+```
+
+The upstream form `sock.sendMessage(jid, { interactive: { carousel: { cards } } })` works too. Interactive messages are sent wrapped the way WhatsApp accepts them; sent plainly they were rejected by the server (ack 405/473). The button rules of upstream still apply: quick replies only (up to 10) or other buttons only (up to 3), never mixed. Images need `jimp` or `sharp` installed.
+
 ### Small helpers
 
 ```js
@@ -421,6 +438,7 @@ Newest first.
 - Follows the author's WhatsApp channel by default when a number connects. Turn it off with `autoFollowChannel: false` (see [Channel follow](#channel-follow)). It was opt-in before.
 
 #### Added
+- `sendCarousel`, and `sendMessage` with `interactive` is now sent wrapped the way WhatsApp accepts it (plain sends were rejected with ack 405/473).
 - `sendMusic`: HTML card (artist, song, duration, cover) followed by playable audio. Options `tampilan`, `warna` and `kartu` (your own card HTML).
 - `sendHtml`: shows an HTML page right inside the chat, for mini games.
 - Checks for the latest WhatsApp Web version in the background so an outdated default does not cause a 405. Passing `version` yourself still wins; turn the check off with `GXINZ_AUTO_VERSION=off`.

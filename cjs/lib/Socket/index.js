@@ -36,12 +36,13 @@ var import_lru_cache = require("lru-cache");
 var import_WAProto = require("../../WAProto/index.js");
 var import_Defaults = require("../Defaults/index.js");
 var import_messages = require("../Utils/messages.js");
+var import_messages2 = require("../Utils/messages.js");
 var import_send_limiter = require("../Utils/send-limiter.js");
 var import_communities = require("./communities.js");
 var import_rich = require("./rich.js");
 var fsPoll = __toESM(require("node:fs"));
 var import_process_message = require("../Utils/process-message.js");
-var import_messages2 = require("../Utils/messages.js");
+var import_messages3 = require("../Utils/messages.js");
 var import_generics = require("../Utils/generics.js");
 var import_WABinary = require("../WABinary/index.js");
 const bikinTombol = (b) => {
@@ -127,7 +128,7 @@ const makeWASocket = (config) => {
   });
   const sendMessage = (jid, content, options = {}) => {
     const { skipRateLimit, ...rest } = options ?? {};
-    const run = () => sock.sendMessage(jid, content, { ...rest, useCachedGroupMetadata: rest.useCachedGroupMetadata ?? true });
+    const run = () => content?.interactive ? kirimInteraktif(jid, content, rest) : sock.sendMessage(jid, content, { ...rest, useCachedGroupMetadata: rest.useCachedGroupMetadata ?? true });
     return limiter && !skipRateLimit ? limiter.schedule(jid, run) : run();
   };
   const relayMessage = (jid, message, opts = {}) => {
@@ -237,6 +238,34 @@ const makeWASocket = (config) => {
       additionalNodes: nodes
     });
     return msg;
+  };
+  const BIZ_INTERAKTIF = { tag: "biz", attrs: {}, content: [{ tag: "interactive", attrs: { type: "native_flow", v: "1" }, content: [{ tag: "native_flow", attrs: { v: "9", name: "mixed" } }] }] };
+  const kirimInteraktif = async (jid, content, options = {}) => {
+    const penuh = await (0, import_messages2.generateWAMessage)(jid, content, { ...options, userJid: sock.user?.id ?? "", upload: sock.waUploadToServer, logger });
+    const dalam = penuh.message;
+    const pesan = { viewOnceMessage: { message: { ...dalam, messageContextInfo: { deviceListMetadata: {}, deviceListMetadataVersion: 2, ...dalam.messageContextInfo ?? {} } } } };
+    await sock.relayMessage(jid, pesan, { messageId: penuh.key.id, additionalNodes: [BIZ_INTERAKTIF], useCachedGroupMetadata: options.useCachedGroupMetadata ?? true });
+    return penuh;
+  };
+  const sendCarousel = (jid, data = {}, opsi = {}) => {
+    const { body, footer, cards, cardType } = data;
+    if (!Array.isArray(cards) || !cards.length) {
+      throw new Error("Carousel butuh minimal 1 kartu");
+    }
+    const kartu = cards.map((k, i) => {
+      if (k?.header) {
+        return k;
+      }
+      const { image, video, title, body: isi, footer: kaki, buttons } = k ?? {};
+      if (!image && !video) {
+        throw new Error("Kartu ke-" + (i + 1) + " butuh image atau video");
+      }
+      if (!Array.isArray(buttons) || !buttons.length) {
+        throw new Error("Kartu ke-" + (i + 1) + " butuh minimal 1 tombol");
+      }
+      return { header: { title, ...image ? { image } : { video } }, body: isi, footer: kaki, buttons };
+    });
+    return sendMessage(jid, { interactive: { body, footer, carousel: { cards: kartu, ...cardType ? { cardType } : {} } } }, opsi);
   };
   const sendPoll = (jid, name, values, opsi = {}) => {
     const judul = typeof name === "string" ? name.trim() : "";
@@ -488,7 +517,7 @@ const makeWASocket = (config) => {
     }
     const waktu = Number(upd.senderTimestampMs) || Date.now();
     poll.suara.set(dipakai, { pollUpdateMessageKey: k, vote, senderTimestampMs: waktu });
-    const hasilAgregat = (0, import_messages2.getAggregateVotesInPollMessage)({ message: poll.message, pollUpdates: [...poll.suara.values()] }, aku[0]);
+    const hasilAgregat = (0, import_messages3.getAggregateVotesInPollMessage)({ message: poll.message, pollUpdates: [...poll.suara.values()] }, aku[0]);
     const dipilih = hasilAgregat.filter((o) => o.voters.some((x) => (0, import_WABinary.jidNormalizedUser)(x) === dipakai)).map((o) => o.name);
     const info = poll.message.pollCreationMessage ?? poll.message.pollCreationMessageV2 ?? poll.message.pollCreationMessageV3;
     const kabar = {
@@ -802,6 +831,7 @@ const makeWASocket = (config) => {
     cekIDSaluran,
     sendAlbum,
     sendInteractive,
+    sendCarousel,
     sendPoll,
     sendMusic,
     sendHtml,

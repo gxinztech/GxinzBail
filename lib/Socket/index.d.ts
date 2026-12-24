@@ -210,6 +210,25 @@ declare const makeWASocket: (config: UserFacingSocketConfig) => {
             cover?: Buffer;
         }, esc: (t: unknown) => string) => string | Promise<string>;
     }) => Promise<any>;
+    /** Carousel geser kiri-kanan. Tiap kartu wajib punya image atau video dan minimal 1 tombol */
+    sendCarousel: (jid: string, data: {
+        body?: string;
+        footer?: string;
+        cards: ({
+            image?: any;
+            video?: any;
+            title?: string;
+            body?: string;
+            footer?: string;
+            buttons: any[];
+        } | {
+            header: any;
+            body?: string;
+            footer?: string;
+            buttons: any[];
+        })[];
+        cardType?: number;
+    }, opsi?: any) => Promise<any>;
     cekIDSaluran: (link: string) => Promise<import("../Types/index.js").NewsletterMetadata | null>;
     sendAlbum: (jid: string, items: AlbumItem[], options?: any) => Promise<(import("../Types/index.js").WAMessage | undefined)[]>;
     sendInteractive: (jid: string, opsi: OpsiInteraktif, options?: any) => Promise<any>;
