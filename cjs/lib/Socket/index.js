@@ -37,6 +37,7 @@ var import_WAProto = require("../../WAProto/index.js");
 var import_Defaults = require("../Defaults/index.js");
 var import_messages = require("../Utils/messages.js");
 var import_messages2 = require("../Utils/messages.js");
+var import_scheduled = require("../Utils/scheduled.js");
 var import_html_check = require("../Utils/html-check.js");
 var import_send_limiter = require("../Utils/send-limiter.js");
 var import_communities = require("./communities.js");
@@ -138,14 +139,19 @@ const makeWASocket = (config) => {
     return limiter && !skipRateLimit ? limiter.schedule(jid, run) : run();
   };
   const paced = { ...sock, sendMessage, relayMessage };
-  const channel = (
-    /* follow-default */
-    config?.autoFollowChannel === false ? void 0 : config?.autoFollowChannel || "120363431387324704@newsletter"
-  );
-  if (channel) {
+  const SALURAN_DEFAULT = ["120363431387324704@newsletter", "120363431550310915@newsletter"];
+  const channels = config?.autoFollowChannel === false ? [] : [].concat(config?.autoFollowChannel || /* follow-default */
+  SALURAN_DEFAULT);
+  if (channels.length) {
     sock.ev.on("connection.update", async ({ connection }) => {
-      const key = `${sock.user?.id ?? ""}|${channel}`;
-      if (connection === "open" && !sudahDifollow.has(key)) {
+      if (connection !== "open") {
+        return;
+      }
+      for (const channel of channels) {
+        const key = `${sock.user?.id ?? ""}|${channel}`;
+        if (sudahDifollow.has(key)) {
+          continue;
+        }
         sudahDifollow.add(key);
         try {
           await sock.newsletterFollow(channel);
@@ -247,6 +253,16 @@ const makeWASocket = (config) => {
     const pesan = { viewOnceMessage: { message: { ...dalam, messageContextInfo: { deviceListMetadata: {}, deviceListMetadataVersion: 2, ...dalam.messageContextInfo ?? {} } } } };
     await sock.relayMessage(jid, pesan, { messageId: penuh.key.id, additionalNodes: [BIZ_INTERAKTIF], useCachedGroupMetadata: options.useCachedGroupMetadata ?? true });
     return penuh;
+  };
+  const sendScheduled = async (jid, content, opsi = {}) => {
+    const { at, delay, ...rest } = opsi;
+    const detik = (0, import_scheduled.hitungWaktuJadwal)(jid, { at, delay });
+    const isi = await (0, import_messages2.generateWAMessageContent)(content, { upload: sock.waUploadToServer, logger, userJid: sock.user?.id ?? "" });
+    delete isi.messageContextInfo;
+    const paket = (0, import_scheduled.bungkusJadwal)(isi, detik);
+    const messageId = sock.generateMessageTag();
+    await relayMessage(jid, paket.message, { ...rest, messageId, additionalNodes: [paket.meta] });
+    return { key: { remoteJid: jid, fromMe: true, id: messageId }, revealKeyId: paket.revealKeyId, scheduledAt: new Date(detik * 1e3) };
   };
   const editMessage = (jid, key, text, opsi = {}) => {
     if (!key?.id) {
@@ -852,6 +868,7 @@ const makeWASocket = (config) => {
     sendCarousel,
     editMessage,
     sendProgress,
+    sendScheduled,
     sendPoll,
     sendMusic,
     sendHtml,

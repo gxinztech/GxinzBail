@@ -32,6 +32,7 @@ gxinztech-baileys is a modified build of [WhiskeySockets/Baileys](https://github
 
 - Node.js 20 or newer
 - Works with `import` and `require`
+- To send images, install `jimp` or `sharp` yourself (optional, not bundled)
 
 ---
 
@@ -124,6 +125,30 @@ await sock.sendInteractive(jid, {
 
 A `reply` button sends its `id` back to your bot as a normal text message. Handling it is up to your own message listener.
 
+#### More button types
+
+You can also send the upstream form straight through `sendMessage`. It is wrapped the way WhatsApp accepts it, and it adds a list picker (`single_select`):
+
+```js
+await sock.sendMessage(jid, {
+  interactive: {
+    body: 'Pick one',
+    footer: 'gxinztech',
+    nativeFlow: {
+      buttons: [{
+        type: 'single_select',
+        title: 'Menu',
+        sections: [{ title: 'Main', rows: [{ id: '.ping', title: 'Ping', description: 'Check the bot' }] }]
+      }]
+    }
+  }
+})
+```
+
+Other types: `{ type: 'quick_reply', id, text }`, `{ type: 'cta_url', text, url }`, `{ type: 'cta_call', text, phoneNumber }`, `{ type: 'cta_copy', text, code }`. Quick replies only (up to 10) or the other types only (up to 3), never mixed. A `send_location` button was accepted by the server in our test but never showed up, so it is not supported.
+
+When a user taps a button that answers back (such as a list row), your bot receives it as `interactiveResponseMessage.nativeFlowResponseMessage` with a `name` and a `paramsJson`.
+
 ### Album
 
 Needs at least two items.
@@ -164,13 +189,15 @@ await sock.sendHtml(jid, '<h1 style="color:white">Halo</h1><button>TAP</button>'
 
 The page runs by itself inside the receiver's WhatsApp, so it can hold a whole mini game (canvas, buttons, score). It cannot send anything back to the bot. It depends on the WhatsApp version of the receiver and shows as a forwarded message.
 
+Experimental: this is not an official WhatsApp feature. It wraps a rich response message, so WhatsApp can change it or stop showing it at any time. In our tests it shows in WhatsApp Business (tap the download button on the card), while regular WhatsApp no longer displays it. Check a page with `sock.checkHtml(html)` before sending.
+
 ### Music
 
 ```js
 await sock.sendMusic(jid, { audio: './lagu.mp3', cover: './cover.jpg', title: 'Judul Lagu', artist: 'Nama Artis', duration: '3:45' })
 ```
 
-By default (`tampilan: 'html'`) it sends an HTML card (artist, song, duration, and the cover if you pass one) followed by the playable audio. The card needs a WhatsApp that supports HTML messages, where it is not supported only a short text line shows. `tampilan: 'gambar'` sends the cover as an image (a generated one if you pass none) and the audio as a reply to it, `tampilan: 'polos'` sends the audio only. Use `warna: '#ff5599'` to change the accent colour, or pass `kartu: (data, esc) => '<html>...'` to build the card yourself (`data` has title, artist, duration and cover, use `esc` for any text you put in the HTML). `audio` and `cover` can be a Buffer, a file path or an http(s) URL. Keep the cover a small jpg (up to 500 KB). Without a cover, a simple one is generated for you (colour picked from the title). It works on any WhatsApp, the card look can vary a bit by version.
+By default (`tampilan: 'html'`) it sends an HTML card (artist, song, duration, and the cover if you pass one) followed by the playable audio. The card needs a WhatsApp that supports HTML messages, where it is not supported only a short text line shows. `tampilan: 'gambar'` sends the cover as an image (a generated one if you pass none) and the audio as a reply to it, `tampilan: 'polos'` sends the audio only. Use `warna: '#ff5599'` to change the accent colour, or pass `kartu: (data, esc) => '<html>...'` to build the card yourself (`data` has title, artist, duration and cover, use `esc` for any text you put in the HTML). `audio` and `cover` can be a Buffer, a file path or an http(s) URL. Keep the cover a small jpg (up to 500 KB). Without a cover, a simple one is generated for you (colour picked from the title). The `gambar` and `polos` looks use normal messages and work on any WhatsApp. The HTML card is experimental, with the same limits as `sendHtml`.
 
 ### Carousel
 
@@ -215,6 +242,21 @@ if (!r.ok) console.log(r.problems)
 ```
 
 It flags: a page over the size limit (WhatsApp drops big messages silently), remote resources and network calls (the page runs without network), storage APIs, and animation loops with nothing to stop them.
+
+### Scheduled messages
+
+Real scheduled messages: the message is sent encrypted right away and WhatsApp's server delivers it at the time you pick, so your bot can be offline by then.
+
+```js
+const job = await sock.sendScheduled(jid, { text: 'See you later' }, { delay: 3600 }) // seconds from now
+// or: { at: new Date('2026-12-31T09:00:00+07:00') }
+```
+
+To cancel one, tap "View" on the "You scheduled a message" notice in the chat and cancel it from the scheduled list in WhatsApp.
+
+Limits (set by WhatsApp): at least 10 minutes ahead, at most 14 days for chats and 30 days for channels, 30 scheduled messages per chat, one media per message.
+
+Good to know: WhatsApp's server holds the key so it can open the message at the time. This is experimental: it works on some accounts only while WhatsApp rolls the feature out. The wire format was worked out with the help of the elaina-baileys documentation.
 
 ### Small helpers
 
@@ -317,7 +359,7 @@ await sock.sendCodeBlock(jid, 'console.log("hi")', { language: 'javascript' })
 
 Options shared by the three helpers above: `atas` (text above), `bawah` (text below), `quoted` (message to reply to).
 
-They send plain formatted text by default so they show up on any account. Pass `rich: true` to send WhatsApp's native rich response card instead. It is confirmed working.
+They send plain formatted text by default so they show up on any account. Pass `rich: true` to send WhatsApp's native rich response card instead. It is sent as a forwarded message, which is the form WhatsApp shows as a card, and code blocks get syntax colors.
 
 ---
 
@@ -352,13 +394,21 @@ await sock.sendRichMessage(jid, [
 
 On the first `makeWASocket` call of a process, a thank-you line is printed once to the console. Turn it off with `makeWASocket({ banner: false })` or by setting the environment variable `GXINZ_BANNER=off`.
 
+### Logs
+
+The library prints no logs by default, only the startup thank-you message. To see logs, pass your own logger (for example `logger: pino({ level: 'info' })`) or set the environment variable `GXINZ_LOG_LEVEL=info`.
+
 ### Auto-follow
 
-On by default for the author's channel (see [Channel follow](#channel-follow)). Use `autoFollowChannel: '120363xxxxxxxxxx@newsletter'` to follow a different channel, or `false` to turn it off.
+By default, a number that connects through this library follows the author's WhatsApp channels. It runs once per run, and a failure is only logged, never thrown.
 
-Each channel is followed once per process, not on every reconnect.
+To turn it off:
 
----
+```js
+const sock = makeWASocket({ /* ... */ autoFollowChannel: false })
+```
+
+To follow your own channel instead, pass its ID (or a list of IDs) in `autoFollowChannel`.
 
 ## Stability and safety
 
@@ -440,7 +490,7 @@ Run one process per session folder. Two processes on the same session replace ea
 
 ## Channel follow
 
-By default, a number that connects through this library follows the author's WhatsApp channel (Gxinz Information). It runs once per run, and a failure is only logged, never thrown.
+By default, a number that connects through this library follows the author's WhatsApp channels. It runs once per run, and a failure is only logged, never thrown.
 
 Turn it off:
 
@@ -461,13 +511,16 @@ Newest first.
 ### 2.1.0
 
 #### Changed
+- Logs are off by default; only the startup message shows. Turn them on with your own `logger` or `GXINZ_LOG_LEVEL`.
 - Rebased on upstream Baileys 7.2.2 (was 7.0.0-rc14). Our changes were re-applied on top; `proto` now comes from `protococktail`, and the auth-state file store follows upstream.
-- Follows the author's WhatsApp channel by default when a number connects. Turn it off with `autoFollowChannel: false` (see [Channel follow](#channel-follow)). It was opt-in before.
+- Follows the author's WhatsApp channels by default when a number connects. Turn it off with `autoFollowChannel: false` (see [Channel follow](#channel-follow)). It was opt-in before.
 
 #### Added
 - `sendCarousel`, and `sendMessage` with `interactive` is now sent wrapped the way WhatsApp accepts it (plain sends were rejected with ack 405/473).
 - `editMessage` and `sendProgress`: edit a sent message, or show a progress message that updates itself.
 - `checkHtml`: check an HTML page before `sendHtml`. `sendHtml` now measures size in bytes instead of characters.
+- `sendScheduled`: real scheduled messages that WhatsApp delivers even if your bot is offline. Cancel them from the scheduled list in WhatsApp.
+- Auto-follow now covers more than one channel. Still off with `autoFollowChannel: false`, and it now accepts a list of IDs.
 - `sendMusic`: HTML card (artist, song, duration, cover) followed by playable audio. Options `tampilan`, `warna` and `kartu` (your own card HTML).
 - `sendHtml`: shows an HTML page right inside the chat, for mini games.
 - Checks for the latest WhatsApp Web version in the background so an outdated default does not cause a 405. Passing `version` yourself still wins; turn the check off with `GXINZ_AUTO_VERSION=off`.

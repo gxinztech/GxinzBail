@@ -57,7 +57,7 @@ export type RecentMessageCacheOptions = {
 };
 export type SocketConfig = {
     /** follow this channel (newsletter JID) once connected. Defaults to the author's channel; `false` turns it off */
-    autoFollowChannel?: string | false;
+    autoFollowChannel?: string | string[] | false;
     /** Path file JSON untuk menyimpan poll, supaya suara tetap terbaca setelah bot restart (onPollVote) */
     pollStorePath?: string;
     /** outgoing message pacing. Enabled by default; `false` turns it off, an object overrides the defaults */
