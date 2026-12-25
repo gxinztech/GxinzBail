@@ -21,8 +21,8 @@ __export(rich_exports, {
 });
 module.exports = __toCommonJS(rich_exports);
 var import_WAProto = require("../../WAProto/index.js");
-var import_messages = require("../Utils/messages.js");
 const TIPE = import_WAProto.proto.AIRichResponseSubMessageType;
+const BOT_JID = "867051314767696@bot";
 const teks = (messageText) => ({
   messageType: TIPE.AI_RICH_RESPONSE_TEXT,
   messageText
@@ -41,12 +41,7 @@ const kode = (isi, bahasa) => ({
   messageType: TIPE.AI_RICH_RESPONSE_CODE,
   codeMetadata: {
     codeLanguage: bahasa,
-    codeBlocks: [
-      {
-        highlightType: import_WAProto.proto.AIRichResponseCodeMetadata.AIRichResponseCodeHighlightType.AI_RICH_RESPONSE_CODE_HIGHLIGHT_DEFAULT,
-        codeContent: isi
-      }
-    ]
+    codeBlocks: tokenKode(isi, bahasa)
   }
 });
 const rakit = (inti, opsi) => [
@@ -148,14 +143,20 @@ const rapikanRich = (sub, i) => {
 };
 const bikinRich = (sock) => {
   const kirimRich = async (jid, submessages, quoted) => {
-    const msg = (0, import_messages.generateWAMessageFromContent)(jid, {
-      richResponseMessage: {
-        messageType: import_WAProto.proto.AIRichResponseMessageType.AI_RICH_RESPONSE_TYPE_STANDARD,
-        submessages
-      }
-    }, { userJid: sock.user?.id ?? "", quoted });
-    await sock.relayMessage(jid, msg.message, { messageId: msg.key.id });
-    return msg;
+    const messageId = sock.generateMessageTag();
+    const contextInfo = {
+      forwardingScore: 1,
+      isForwarded: true,
+      forwardedAiBotMessageInfo: { botJid: BOT_JID },
+      forwardOrigin: 4,
+      ...quoted?.key?.id ? { stanzaId: quoted.key.id, participant: quoted.key.participant ?? quoted.key.remoteJid, quotedMessage: quoted.message } : {}
+    };
+    const message = {
+      messageContextInfo: { deviceListMetadata: {}, deviceListMetadataVersion: 2, botMetadata: {} },
+      botForwardedMessage: { message: { richResponseMessage: { messageType: 1, submessages, contextInfo } } }
+    };
+    await sock.relayMessage(jid, message, { messageId });
+    return { key: { remoteJid: jid, fromMe: true, id: messageId }, message };
   };
   const kirimTeks = (jid, text, quoted) => sock.sendMessage(jid, { text }, { quoted });
   const sendTable = (jid, title, header, baris, opsi = {}) => opsi.rich ? kirimRich(jid, rakit([tabel(title, header, baris)], opsi), opsi.quoted) : kirimTeks(jid, gabung(tabelTeks(title, header, baris), opsi), opsi.quoted);

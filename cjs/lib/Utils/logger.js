@@ -31,4 +31,6 @@ __export(logger_exports, {
 });
 module.exports = __toCommonJS(logger_exports);
 var import_pino = __toESM(require("pino"));
-var logger_default = (0, import_pino.default)({ timestamp: () => `,"time":"${(/* @__PURE__ */ new Date()).toJSON()}"` });
+const LEVEL = ["fatal", "error", "warn", "info", "debug", "trace", "silent"];
+const dipilih = String(process.env.GXINZ_LOG_LEVEL ?? "").toLowerCase();
+var logger_default = (0, import_pino.default)({ level: LEVEL.includes(dipilih) ? dipilih : "silent", timestamp: () => `,"time":"${(/* @__PURE__ */ new Date()).toJSON()}"` });
