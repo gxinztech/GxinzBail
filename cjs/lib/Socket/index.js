@@ -47,6 +47,10 @@ var import_process_message = require("../Utils/process-message.js");
 var import_messages3 = require("../Utils/messages.js");
 var import_generics = require("../Utils/generics.js");
 var import_WABinary = require("../WABinary/index.js");
+var fsBanner = __toESM(require("node:fs"));
+var pathBanner = __toESM(require("node:path"));
+var urlBanner = __toESM(require("node:url"));
+const import_meta = {};
 const bikinTombol = (b) => {
   switch (b.type) {
     case "reply":
@@ -74,6 +78,23 @@ const bikinTombol = (b) => {
   }
 };
 const sudahDifollow = /* @__PURE__ */ new Set();
+const ambilVersiPaket = () => {
+  try {
+    let dir = typeof __dirname !== "undefined" ? __dirname : pathBanner.dirname(urlBanner.fileURLToPath(import_meta.url));
+    for (let i = 0; i < 5; i++) {
+      const p = pathBanner.join(dir, "package.json");
+      if (fsBanner.existsSync(p)) {
+        const j = JSON.parse(fsBanner.readFileSync(p, "utf8"));
+        if (j.name === "gxinztech-baileys") {
+          return j.version;
+        }
+      }
+      dir = pathBanner.dirname(dir);
+    }
+  } catch {
+  }
+  return "";
+};
 let bannerSudahTampil = false;
 const tampilBanner = (config) => {
   if (bannerSudahTampil) {
@@ -83,7 +104,18 @@ const tampilBanner = (config) => {
   if (config?.banner === false || /^(0|off|false|no)$/i.test(process.env.GXINZ_BANNER ?? "")) {
     return;
   }
-  console.log("\n\u2728 Thank you for choosing and using Baileys by GxinzTech!\n\nWe truly appreciate your support and trust. We hope you enjoy every feature and have a smooth experience with our service. \u{1F680}\n");
+  console.log([
+    "",
+    "\u256D\u2500\u300C GXINZBAIL \u300D",
+    `\u2502 \u2756 Version : ${ambilVersiPaket() ? "v" + ambilVersiPaket() : "-"}`,
+    `\u2502 \u2756 Runtime : Node ${process.version}`,
+    "\u2502 \u2756 Author  : GxinzTech",
+    "\u2502 \u2756 GitHub  : gxinztech/GxinzBail",
+    "\u2570\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500",
+    " \u2728 Thanks for using GxinzBail!",
+    " We appreciate your support. \u{1F680}",
+    ""
+  ].join("\n"));
 };
 const makeWASocket = (config) => {
   tampilBanner(config);
