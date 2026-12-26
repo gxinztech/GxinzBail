@@ -508,6 +508,12 @@ makeWASocket({ auth: state, autoFollowChannel: '120363000000000000@newsletter' }
 
 Newest first.
 
+### 2.1.1
+
+#### Changed
+
+- New startup banner that shows the version and the Node runtime.
+
 ### 2.1.0
 
 #### Changed
