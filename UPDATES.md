@@ -499,6 +499,9 @@ Events, media, groups and auth state work the way they do upstream. Their [wiki]
 
 Newest first.
 
+### 2.1.2
+- Fix: download media (foto/video/audio) bisa gagal keliru dengan error "Too many redirects" walau sebenarnya sukses diunduh.
+
 ### 2.1.1
 
 #### Changed
