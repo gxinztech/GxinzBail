@@ -6,9 +6,6 @@
 
 *A modded build of WhiskeySockets/Baileys: interactive messages, rich cards, scheduled messages and channel helpers.*
 
-[![npm version](https://img.shields.io/npm/v/gxinztech-baileys?style=flat-square&color=3b82f6&logo=npm)](https://www.npmjs.com/package/gxinztech-baileys)
-[![downloads](https://img.shields.io/npm/dm/gxinztech-baileys?style=flat-square&color=22d3ee)](https://www.npmjs.com/package/gxinztech-baileys)
-[![license](https://img.shields.io/npm/l/gxinztech-baileys?style=flat-square&color=2ea44f)](LICENSE)
 ![node](https://img.shields.io/badge/node-%3E%3D20-5fa04e?style=flat-square&logo=node.js&logoColor=white)
 ![module](https://img.shields.io/badge/module-ESM%20%2B%20CJS-f7df1e?style=flat-square)
 

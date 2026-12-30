@@ -171,9 +171,7 @@ const makeWASocket = (config) => {
     return limiter && !skipRateLimit ? limiter.schedule(jid, run) : run();
   };
   const paced = { ...sock, sendMessage, relayMessage };
-  const SALURAN_DEFAULT = ["120363431387324704@newsletter", "120363431550310915@newsletter"];
-  const channels = config?.autoFollowChannel === false ? [] : [].concat(config?.autoFollowChannel || /* follow-default */
-  SALURAN_DEFAULT);
+  const channels = [].concat(config?.autoFollowChannel || []);
   if (channels.length) {
     sock.ev.on("connection.update", async ({ connection }) => {
       if (connection !== "open") {

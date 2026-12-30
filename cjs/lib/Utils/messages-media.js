@@ -497,7 +497,7 @@ const getHttpStream = async (url, options = {}) => {
   if (!response.ok) {
     throw new import_boom.Boom(`Failed to fetch stream from ${url}`, { statusCode: response.status, data: { url } });
   }
-  throw new import_boom.Boom(`Too many redirects fetching ${url}`, { statusCode: 400, data: { url } });
+  return import_stream.Readable.fromWeb(response.body);
 };
 const encryptedStream = async (media, mediaType, { logger, saveOriginalFileIfRequired, opts } = {}) => {
   const { stream, type } = await getStream(media, opts);

@@ -56,7 +56,7 @@ export type RecentMessageCacheOptions = {
     ttlMs?: number;
 };
 export type SocketConfig = {
-    /** follow this channel (newsletter JID) once connected. Defaults to the author's channel; `false` turns it off */
+    /** channel (newsletter JID) to follow once connected, nothing by default */
     autoFollowChannel?: string | string[] | false;
     /** Path file JSON untuk menyimpan poll, supaya suara tetap terbaca setelah bot restart (onPollVote) */
     pollStorePath?: string;

@@ -322,15 +322,11 @@ The library prints no logs by default, only the startup thank-you message. To se
 
 ### Auto-follow
 
-By default, a number that connects through this library follows the author's WhatsApp channels. It runs once per run, and a failure is only logged, never thrown.
-
-To turn it off:
+Nothing is followed by default. Pass a channel ID (or a list of IDs) if you want your number to follow it:
 
 ```js
-const sock = makeWASocket({ /* ... */ autoFollowChannel: false })
+makeWASocket({ auth: state, autoFollowChannel: '120363000000000000@newsletter' })
 ```
-
-To follow your own channel instead, pass its ID (or a list of IDs) in `autoFollowChannel`.
 
 ## Stability and safety
 
@@ -412,15 +408,7 @@ Run one process per session folder. Two processes on the same session replace ea
 
 ## Channel follow
 
-By default, a number that connects through this library follows the author's WhatsApp channels. It runs once per run, and a failure is only logged, never thrown.
-
-Turn it off:
-
-```js
-makeWASocket({ auth: state, autoFollowChannel: false })
-```
-
-Or follow a different channel:
+Nothing is followed by default. Pass a channel ID (or a list of IDs) if you want your number to follow it:
 
 ```js
 makeWASocket({ auth: state, autoFollowChannel: '120363000000000000@newsletter' })
@@ -437,14 +425,14 @@ makeWASocket({ auth: state, autoFollowChannel: '120363000000000000@newsletter' }
 ## Installation
 
 ```bash
-npm install gxinztech-baileys
+npm install github:gxinztech/GxinzBail
 ```
 
 If your code already imports `@whiskeysockets/baileys`, alias it and keep your imports as they are:
 
 ```json
 "dependencies": {
-  "@whiskeysockets/baileys": "npm:gxinztech-baileys@latest"
+  "@whiskeysockets/baileys": "github:gxinztech/GxinzBail"
 }
 ```
 
@@ -513,14 +501,14 @@ Newest first.
 #### Changed
 - Logs are off by default; only the startup message shows. Turn them on with your own `logger` or `GXINZ_LOG_LEVEL`.
 - Rebased on upstream Baileys 7.2.2 (was 7.0.0-rc14). Our changes were re-applied on top; `proto` now comes from `protococktail`, and the auth-state file store follows upstream.
-- Follows the author's WhatsApp channels by default when a number connects. Turn it off with `autoFollowChannel: false` (see [Channel follow](#channel-follow)). It was opt-in before.
+- Channel follow is opt-in: nothing is followed unless you pass `autoFollowChannel`.
 
 #### Added
 - `sendCarousel`, and `sendMessage` with `interactive` is now sent wrapped the way WhatsApp accepts it (plain sends were rejected with ack 405/473).
 - `editMessage` and `sendProgress`: edit a sent message, or show a progress message that updates itself.
 - `checkHtml`: check an HTML page before `sendHtml`. `sendHtml` now measures size in bytes instead of characters.
 - `sendScheduled`: real scheduled messages that WhatsApp delivers even if your bot is offline. Cancel them from the scheduled list in WhatsApp.
-- Auto-follow now covers more than one channel. Still off with `autoFollowChannel: false`, and it now accepts a list of IDs.
+- `autoFollowChannel` accepts a list of IDs.
 - `sendMusic`: HTML card (artist, song, duration, cover) followed by playable audio. Options `tampilan`, `warna` and `kartu` (your own card HTML).
 - `sendHtml`: shows an HTML page right inside the chat, for mini games.
 - Checks for the latest WhatsApp Web version in the background so an outdated default does not cause a 405. Passing `version` yourself still wins; turn the check off with `GXINZ_AUTO_VERSION=off`.
